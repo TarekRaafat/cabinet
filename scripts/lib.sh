@@ -419,7 +419,12 @@ claude_slug() {   # plain ASCII in bash; anything else through node, one charact
 CLAUDE_SLUG="$(claude_slug "$WS")"
 
 # A workspace inside a project (cabinet init --inside) has the project as the folder above.
-CABINET_LAYOUT="${CABINET_LAYOUT:-new}"
+# An inside the disk does not confirm (inside_ok, platform.sh) is read as new; LAYOUT_NOTE then says so.
+CABINET_LAYOUT="${CABINET_LAYOUT:-new}" LAYOUT_NOTE=""
+if [[ "$CABINET_LAYOUT" == inside ]] && ! inside_ok "$WS"; then
+  CABINET_LAYOUT=new
+  LAYOUT_NOTE="cabinet.env says layout inside, but this is not a cabinet/ folder in a project with git, so it is read as new: a repo outside the workspace folder is not used"
+fi
 CABINET_VISIBILITY="${CABINET_VISIBILITY:-}"
 HOST=""; [[ "$CABINET_LAYOUT" == inside ]] && HOST="$(cd "$WS/.." && pwd -P)"
 

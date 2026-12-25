@@ -313,8 +313,9 @@ model_ok() { local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$'; [[ "$1" =
 # as its own scripts read them: nothing in them runs. An unreadable cabinet.env, or a slug that is not a
 # slug, stops the command here (exit 1), before any path or name is built from them. Then envget <KEY> gives
 # a setting (else the environment's, as a sourced file left it), and jobget <job> <KEY> a job's value
-# (nothing for an unreadable job).
-WSL_K=() WSL_V=() WSL_JN=() WSL_JK=() WSL_JV=() WSL_BN=() WSL_BM=()
+# (nothing for an unreadable job). A layout inside that the disk does not confirm (inside_ok, platform.sh), from
+# the file or the environment, is answered as new, and LAYOUT_OFF is 1.
+WSL_K=() WSL_V=() WSL_JN=() WSL_JK=() WSL_JV=() WSL_BN=() WSL_BM=() LAYOUT_OFF=0
 ws_load() {
   local t i=0 sline=""; local -a r; r=()
   while IFS= read -r -d '' t; do r+=("$t"); done < <(node "$LIBJS" settings "$1" "$LOGROOT/approval.key")
@@ -332,6 +333,10 @@ ws_load() {
   done
   t="$(envget CABINET_SLUG)"
   [[ -z "$t" ]] || slug_ok "$t" || { echo "cabinet.env${sline:+:$sline}: CABINET_SLUG \"$(printf '%s' "$t" | TERM_OUT=1 term_text)\" is not a slug (lowercase letters, digits and -)" >&2; exit 1; }
+  LAYOUT_OFF=0
+  if [[ "$(envget CABINET_LAYOUT)" == inside ]] && ! inside_ok "$1"; then   # first in the list, so envget finds it first
+    LAYOUT_OFF=1; WSL_K=(CABINET_LAYOUT ${WSL_K[@]+"${WSL_K[@]}"}); WSL_V=(new ${WSL_V[@]+"${WSL_V[@]}"})
+  fi
 }
 envget() { local i; for ((i = 0; i < ${#WSL_K[@]}; i++)); do [[ "${WSL_K[i]}" == "$1" ]] && { printf '%s' "${WSL_V[i]}"; return 0; }; done; printf '%s' "${!1:-}"; }
 jobbad() { local i; for ((i = 0; i < ${#WSL_BN[@]}; i++)); do [[ "${WSL_BN[i]}" == "$1" ]] && { printf '%s' "${WSL_BM[i]}"; return 0; }; done; return 1; }   # its message
@@ -2214,9 +2219,14 @@ cmd_remove() {
   local ws; ws="$(need_ws)" || exit 1
   [[ -f "$ws/.cabinet/version" && -f "$ws/cabinet.env" ]] || die "$ws is not a cabinet workspace"
   ws_load "$ws"
-  local slug layout vis host="" logs
+  local slug layout vis host="" ex="" logs
   slug="$(envget CABINET_SLUG)"; layout="$(envget CABINET_LAYOUT)"; vis="$(envget CABINET_VISIBILITY)"
-  [[ "$layout" == inside ]] && host="$(cd "$ws/.." && pwd -P)"
+  if [[ "$layout" == inside ]]; then
+    # The project's exclude file, asked for before anything is removed: git may not be able to read the project.
+    host="$(cd "$ws/.." && pwd -P)"
+    ex="$(git -C "$host" rev-parse --git-path info/exclude)" || die "git cannot read the project $host, so the workspace $ws was not removed: it is as it was. Repair the project's git, then run cabinet remove again"
+    [[ "$ex" == /* ]] || ex="$host/$ex"
+  fi
   logs="$LOGROOT/$slug"
 
   # Work found nowhere else is never deleted (lib.js delete-plan, kit rule 5): checked before anything is
@@ -2243,6 +2253,8 @@ cmd_remove() {
     echo "  - in the project $host: remove the Agent team pointers setup added, the role files it built in .claude/agents/, and its .git/info/exclude lines"
   elif [[ -n "$host" ]]; then
     echo "  - in the project $host: remove the Agent team section and the @tarekraafat/cabinet devDependency (tracked files: commit the change yourself)"
+  elif ((LAYOUT_OFF)); then
+    echo "  - leave $(dirname "$ws") as it is: this is not a cabinet/ folder in a project with git, so anything Cabinet wrote there (the Agent team section, role files in .claude/agents/) stays; if it is this workspace's project, put back its .git, or the folder name cabinet, before you remove it"
   fi
   echo "  - delete the folder $ws"
   echo "  The guardrails in your agent tools stay: other workspaces use them."
@@ -2266,7 +2278,6 @@ cmd_remove() {
       node "$LIBJS" sub-all "$1" '/\n*## Agent team\n\n[^\n]*cabinet\/CABINET\.md[^\n]*\n?/' ''
       return 0
     }
-    local ex; ex="$(git -C "$host" rev-parse --git-path info/exclude 2>/dev/null)"; [[ "$ex" == /* ]] || ex="$host/$ex"
     # Nothing is deleted through a link, as role.sh build: a linked .claude or .claude/agents, or a role
     # file that is a link, is kept and named (H-20261117-07).
     if [[ -L "$host/.claude" || -L "$host/.claude/agents" ]]; then

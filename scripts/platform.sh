@@ -56,6 +56,11 @@ abspath() {
 }
 # within <path> <folder>: true when path is the folder or inside it.
 within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" || "$a" == "$b"/* ]]; }
+# inside_ok <workspace folder, resolved>: true when the disk confirms the layout inside: a folder named cabinet, in
+# any letter case, with a .git (a folder, or a worktree's file) in the folder above. cabinet.env is committed, so
+# its word alone could point Cabinet at any folder that holds the workspace. lib.sh and bin/cabinet read an
+# inside that fails this as new.
+inside_ok() { [[ "${1##*/}" == [Cc][Aa][Bb][Ii][Nn][Ee][Tt] && -e "${1%/*}/.git" ]]; }
 # term_text: text from a workspace or project file on stdin, made safe to print: when stdout was a
 # terminal as this file was sourced (with color or without), each C0 control but tab and newline, DEL, and each C1 control (U+0080 to U+009F, as UTF-8;
 # never a raw byte, so UTF-8 text is unchanged) becomes '?', so it cannot move the cursor, clear the

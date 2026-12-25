@@ -26,6 +26,7 @@ for a in "$@"; do
 done
 
 run() { if ((DRY)); then echo "  would: $*"; else "$@"; fi; }
+[[ -z "$LAYOUT_NOTE" ]] || { echo "$LAYOUT_NOTE"; failures=1; }
 
 # Place a file only when the destination does not exist yet.
 place() {

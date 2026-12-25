@@ -75,6 +75,17 @@ In a shared workspace a teammate's commit can change `repos.tsv` or add a symlin
 
 Such a row gets nothing, and nothing of it is deleted or rewritten. `cabinet bootstrap` prints `<name>: <reason>, not used`, clones nothing, places no local-only file and exits 1 once every other row is done; `cabinet doctor` gives the same words as a FIX under `repos.present`; `repo snapshot` prints them and copies nothing; `repo add` and `session start` print them and exit 1. `backup create` prints `<name>: not archived, <reason>`, `backup verify` reports it as a problem, and no old backup is deleted until the row is fixed or removed ([Backups](backups.md)). The push gate still guards the repo.
 
+### A layout the disk does not confirm
+
+`cabinet.env` is committed, so a pulled commit can change `CABINET_LAYOUT`, and with it the projects folder. So `inside` counts only when the workspace folder is named `cabinet`, in any letter case, and the folder above it has a `.git` (a folder, or the file of a git worktree or submodule). Otherwise it is read as new: repos inside the workspace folder work as before, a row outside it is not used, and nothing is written into, copied from or removed from the folder above. `cabinet.env` is not rewritten. `cabinet bootstrap` says so and exits 1, `cabinet doctor` gives a FIX (`settings.layout`), `cabinet move` refuses, and `cabinet remove` leaves the folder above as it is and says what may stay there.
+
+A real `inside` workspace gets there when its folder is renamed or its project loses its `.git`. Put the name or the `.git` back before the next backup: until then backups leave out the project and, for a shared workspace, the workspace with it, since that one is archived only as part of its project. No old backup is deleted meanwhile.
+
+What the check does not cover, so read a pulled change to `cabinet.env` as carefully as a change to a script:
+
+- **`beside` is not checked.** A pulled commit that changes the layout to `beside` can make Cabinet use one folder next to the workspace: copy its local-only files, place files in it and back it up.
+- **A `new` workspace whose own folder is named `cabinet`, directly in a folder with a `.git`,** can be turned `inside`, and so use that whole project. When that folder is your home folder, kept in git, this opens the whole home folder.
+
 ## Folders without git
 
 The workspace uses git; a project folder needs none. A folder listed in `repos.tsv` that is there, has no `.git`, and holds anything, or has the clone URL `-`, or has its own path as its URL (what `cabinet repo add <its path>` writes), is a folder without git: plain files, another version control system (its `.svn/` and the like are kept as files), or a synced drive. Nothing in `repos.tsv` marks it: the kit reads it from the folder.

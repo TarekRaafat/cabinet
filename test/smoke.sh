@@ -11241,7 +11241,7 @@ done
 
 section "repo folders stay inside the projects folder" ""
 s139() {
-# specs/repo-roots.md, criteria 1 to 15 and 17 to 19, and the plan's extra cases. Its own HOME and global git
+# specs/repo-roots.md, criteria 1 to 15 and 17 to 21, and the plan's extra cases. Its own HOME and global git
 # config, restored at the end; every path under $R. Fixture A is made once and copied back before each case.
 local oh="$HOME" og="$GIT_CONFIG_GLOBAL" R W E B RP out st b x p n sum f t
 R="$(cd "$T" && pwd -P)/rf"; mkdir -p "$R/home"
@@ -11461,13 +11461,100 @@ ks; mv "$B/ws-20260101-000000.tar.gz.enc" "$R/"; app "$E"; one S2; [[ "$(count)"
 # A backup folder that is not there yet, written with a trailing /, is that folder.
 bk create "$R/nb/"; ((st == 0)) && ls "$R/nb" | grep '^ws-' >/dev/null || fail "a new backup folder with a trailing /: $out"
 
+# 20 and 21. Rule 11, the layout: inside counts only in a cabinet/ folder with a .git above it (ADR-044 N1, N2 and N4 too).
+local LL="cabinet.env says layout inside, but this is not a cabinet/ folder in a project with git, so it is read as new: a repo outside the workspace folder is not used"
+lfix() { ("$1/bin/doctor.sh" --json 2>/dev/null || true) | j -r '$.results.filter((r) => r.id == "settings.layout" && r.level == "fix").map((r) => r.message).join("\n")'; }
+# lay <workspace> <layout> [<visibility>]: the layout changed as a teammate's commit would.
+lay() { sedi "s|^CABINET_LAYOUT=.*|CABINET_LAYOUT=\"$2\"|; s|^CABINET_VISIBILITY=.*|CABINET_VISIBILITY=\"${3:-}\"|" "$1/cabinet.env"; git -C "$1" commit -qm layout -- cabinet.env; }
+above() { [[ ! -e "$R/a/.claude" && ! -e "$R/a/AGENTS.md" && ! -e "$R/a/CLAUDE.md" ]]; }
+# notproj <case>: 20 (i) and (ii) in W, whatever folder it is, with the layout flipped and app at ../elsewhere.
+notproj() {
+  mkdir -p "$W/local/app"; echo planted > "$W/local/app/.env"; row "$W" app "$RP" .env ../elsewhere; lay "$W" inside
+  boot "criterion 20 (i), $1" "app: $O"; grep -qxF -- "$LL" <<<"$out" || fail "criterion 20 (i), $1: no line L: $out"
+  [[ "$(cat "$E/.env")" == secret ]] && above || fail "criterion 20 (i), $1: written above the workspace: $(ls -A "$R/a")"
+  [[ "$(lfix "$W")" == "$LL" ]] || fail "criterion 20 (i), $1: the doctor: $(lfix "$W")"
+  psnap "criterion 20 (i), $1" "app: $O"
+  b="$(snap)"; st=0; out="$("$F" -C "$W" session start s --repo app 2>&1 >/dev/null)" || st=$?
+  ((st == 1)) && grep -qxF "app: $O, not used" <<<"$out" && [[ "$(snap)" == "$b" ]] || fail "criterion 20 (i), $1: session start: exit $st: $out"
+  row "$W" web "$RP" -; run "$W/bin/bootstrap.sh"; ((st == 1)) && [[ -e "$W/web/.git" ]] && above || fail "criterion 20 (ii), $1: exit $st: $out"
+}
+fa; notproj "no project"
+fa; row "$W" app "$RP" - ../newdir/deep; lay "$W" inside; boot "criterion 20 (i), a new folder" "app: $O"; [[ ! -e "$R/a/newdir" ]] || fail "criterion 20 (i): made a folder outside"
+fa; git init -q "$R/a"; notproj "a .git above, another name"
+fa; x="$W"; W="$R/a/cabinet"; "$F" new "$W" --yes >/dev/null 2>&1 && "$W/bin/bootstrap.sh" >/dev/null 2>&1 || fail "fixture A named cabinet"
+git -C "$W" add -A; git -C "$W" commit -qm setup >/dev/null 2>&1 || true
+notproj "the name, no .git above"; wsrm "$W" || true; W="$x"
+# 20 (iii). Real ones count: private, shared, moved before the first bootstrap, in a git worktree, named Cabinet.
+real() { run "$1/bin/bootstrap.sh"; ((st == 0)) && present "$1" && [[ -z "$(lfix "$1")" ]] && ! grep -qF "$LL" <<<"$out" || fail "criterion 20 (iii), $2: exit $st: $out $(fixes "$1") $(lfix "$1")"; }
+# inp <folder> [<option>]: a project with a workspace inside; what a shared one adds is committed.
+inp() { mkr "$1"; (cd "$1" && "$F" init --yes --inside ${2:-}) >/dev/null 2>&1 || fail "init --inside in $1"; [[ -z "${2:-}" ]] || { git -C "$1" add -A; git -C "$1" commit -qm cabinet; }; }
+local D="$R/d"
+# elsewhere <slug>: as on another machine, which holds neither the slug's log folder nor its schedules.
+elsewhere() { rm -rf "${HOME:?}/$LOGS/$1" "$HOME/$SD/ai.cabinet.$1".*; }
+inp "$D/priv"; real "$D/priv/cabinet" private
+inp "$D/shar" --shared; real "$D/shar/cabinet" shared
+inp "$D/m1"; mv "$D/m1" "$D/m2"; real "$D/m2/cabinet" "private, moved"
+inp "$D/s1" --shared; mv "$D/s1" "$D/s2"; real "$D/s2/cabinet" "shared, moved"
+git -C "$D/shar" worktree add -q "$D/wt" -b wt; elsewhere shar; real "$D/wt/cabinet" "a worktree"; [[ -f "$D/wt/.git" ]] || fail "criterion 20 (iii): the worktree's .git is no file"
+mv "$D/m2/cabinet" "$D/m2/tmp"; mv "$D/m2/tmp" "$D/m2/Cabinet"; elsewhere m1; real "$D/m2/Cabinet" "named Cabinet"
+bfix; [[ -z "$(lfix "$BW")" ]] || fail "criterion 20 (iii), beside: $(lfix "$BW")"
+# 20 (iv). Renamed.
+mv "$D/s2/cabinet" "$D/s2/team"; run "$D/s2/team/bin/bootstrap.sh"; ((st == 1)) && grep -qxF -- "$LL" <<<"$out" || fail "criterion 20 (iv): exit $st: $out"
+
+# 21. rmv <workspace> <slug typed>: remove --force at a terminal, yes to the first question, then the slug.
+rmv() { printf '%s\n' "$2" > "$T/typed"; out="$(CABINET_TTY="$T/typed" in_tty_typed yes "$T/rm-status" "$F" -C "$1" remove --force | tr -d '\r')"; st="$(cat "$T/rm-status" 2>/dev/null || echo none)"; }
+LINER() { echo "  - leave $1 as it is: this is not a cabinet/ folder in a project with git, so anything Cabinet wrote there (the Agent team section, role files in .claude/agents/) stays; if it is this workspace's project, put back its .git, or the folder name cabinet, before you remove it"; }
+# rest <folder> <workspace>: every file of the folder but the workspace's.
+rest() { (cd "$1" && find . -path "./$2" -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do echo "$f $(cksum < "$f")"; done); }
+# keeps_above <case> <folder above> <workspace's name> <slug>: line R in a dry run and before the slug question, which changes
+# nothing when the slug is wrong; then the workspace goes, and nothing above it changes.
+keeps_above() {
+  local w="$2/$3" r; r="$(LINER "$2")"; b="$(dsnap "$2")"
+  run "$F" -C "$w" remove --dry-run; ((st == 1)) && grep -qxF -- "$r" <<<"$out" && [[ "$(dsnap "$2")" == "$b" ]] || fail "criterion 21, $1, dry run: exit $st: $out"
+  rmv "$w" wrong; [[ "$st" == 1 && "$(dsnap "$2")" == "$b" ]] && grep -qxF -- "$r" <<<"$out" || fail "criterion 21, $1, before the slug question: exit $st: $out"
+  [[ "$(grep -nF 'Type yes to delete them' <<<"$out" | head -1 | cut -d: -f1)" -lt "$(grep -nxF -- "$r" <<<"$out" | cut -d: -f1)" ]] || fail "criterion 21, $1: line R is not after the first question: $out"
+  b="$(rest "$2" "$3")"; rmv "$w" "$4"
+  [[ "$st" == 0 && ! -e "$w" && "$(rest "$2" "$3")" == "$b" ]] && grep -qxF -- "$r" <<<"$out" || fail "criterion 21, $1: exit $st: $out"
+}
+for x in private shared; do
+  fa; lay "$W" inside "$x"; mkdir -p "$R/a/.claude/agents"
+  printf '# mine\n\n## Agent team\n\nRead `cabinet/CABINET.md` first.\n' > "$R/a/AGENTS.md"
+  printf '<!-- Generated by bin/role.sh build. Edit roles/qa.md, never this file. -->\n' > "$R/a/.claude/agents/qa.md"
+  [[ "$x" == private ]] || printf '{"devDependencies": {"@tarekraafat/cabinet": "^0.8.0"}}\n' > "$R/a/package.json"
+  "$W/bin/bootstrap.sh" >/dev/null 2>&1 || true
+  keeps_above "(i), $x" "$R/a" ws ws
+done
+# N4: no layout in cabinet.env, inside in the environment.
+fa; L drop "$W/cabinet.env" '/^CABINET_LAYOUT=/'; run env CABINET_LAYOUT=inside "$F" -C "$W" remove --dry-run
+grep -qxF -- "$(LINER "$R/a")" <<<"$out" || fail "N4: a layout from the environment is not checked: exit $st: $out"
+# (ii) A real one is cleaned up.
+rmv "$D/priv/cabinet" priv
+[[ "$st" == 0 && ! -e "$D/priv/cabinet" ]] && ! grep -qF -- '- leave ' <<<"$out" && ! grep -rqF -e 'Agent team' -e 'Generated by bin/role.sh build' --exclude-dir=.git "$D/priv" && ! grep -qxF /cabinet/ "$D/priv/.git/info/exclude" || fail "criterion 21 (ii): exit $st: $out"
+# N2: git cannot read the project: remove stops with nothing removed. Then (iii): the .git gone.
+inp "$D/lost"; "$D/lost/cabinet/bin/bootstrap.sh" >/dev/null 2>&1 || fail "criterion 21 (iii): bootstrap"
+[[ -f "$D/lost/CLAUDE.local.md" && -f "$HOME/$SD/ai.cabinet.lost.brief$SX" && -d "$HOME/$LOGS/lost" ]] || fail "criterion 21 (iii): test setup"
+mv "$D/lost/.git" "$R/lost-git"; echo "gitdir: $R/none" > "$D/lost/.git"; b="$(rest "$D/lost" none)"
+for x in "" --dry-run; do
+  if [[ -z "$x" ]]; then rmv "$D/lost/cabinet" lost; else run "$F" -C "$D/lost/cabinet" remove --dry-run; fi
+  [[ "$st" == 1 && "$(rest "$D/lost" none)" == "$b" && -f "$HOME/$SD/ai.cabinet.lost.brief$SX" && -f "$HOME/$LOGS/lost/workspace" ]] && grep -qF "git cannot read the project $D/lost, so the workspace $D/lost/cabinet was not removed: it is as it was. Repair the project's git, then run cabinet remove again" <<<"$out" || fail "remove $x, git cannot read the project: exit $st: $out"
+done
+rm "$D/lost/.git"
+# N1: move refuses, as for every inside workspace, with no row that leaves the workspace.
+rows0 "$D/lost/cabinet"; b="$(dsnap "$D")"; run "$F" -C "$D/lost/cabinet" move "$D/moved"
+((st == 1)) && grep -qF "stop: $LL. Put back the project's .git, or the folder name cabinet" <<<"$out" && [[ "$(dsnap "$D")" == "$b" ]] || fail "N1: move: exit $st: $out"
+keeps_above "(iii)" "$D/lost" cabinet lost
+for x in "$D/shar/cabinet" "$D/m2/Cabinet" "$D/s2/team" "$BW"; do wsrm "$x" || true; done
+
 # 15 and 19 (v). The docs.
 t="$(awk '/^## /{on = /^## 0\.8\.7 /} on' "$KIT/CHANGELOG.md")"
-for x in "a .git part" symlinked "must sit next to its project" "no old backup is deleted" "at once"; do grep -F -- "$x" <<<"${t//\`/}" >/dev/null || fail "criterion 15 or 19 (v): CHANGELOG lacks: $x"; done
+for x in "a .git part" symlinked "must sit next to its project" "no old backup is deleted" "at once" "is read as new"; do grep -F -- "$x" <<<"${t//\`/}" >/dev/null || fail "criterion 15 or 19 (v): CHANGELOG lacks: $x"; done
 for x in "a .git part" symlinked; do grep -qF -- "$x" "$KIT/docs/layouts.md" || fail "criterion 15: layouts.md lacks: $x"; done
 for f in layouts troubleshooting; do ! tr -d '`' < "$KIT/docs/$f.md" | grep -F 'or give it a .git' || fail "criterion 15: $f.md still offers a .git"; done
 for f in layouts troubleshooting commands agent-setup; do grep -qF "must sit next to its project" "$KIT/docs/$f.md" || fail "criterion 15: $f.md"; done
 for f in backups commands troubleshooting; do grep -qF "no old backup is deleted" "$KIT/docs/$f.md" && grep -qF "at once" "$KIT/docs/$f.md" || fail "criterion 19 (v), N1: $f.md"; done
+for x in "is read as new" "as carefully as a change to a script" "the whole home folder"; do grep -qF -- "$x" "$KIT/docs/layouts.md" || fail "criterion 15: layouts.md lacks: $x"; done
+grep -qF "as carefully as a change to a script" "$KIT/docs/guardrails.md" || fail "criterion 15: guardrails.md"
+for x in "is read as new" settings.layout; do grep -qF -- "$x" "$KIT/docs/troubleshooting.md" || fail "criterion 15: troubleshooting.md lacks: $x"; done
 ! grep -qF 'one elsewhere is listed' "$KIT/templates/workspace/README.md" && grep -qF 'another letter case' "$KIT/docs/troubleshooting.md" || fail "criterion 15: a repo elsewhere, or the letter case"
 # A path or URL with a control character shows it as ? in a terminal.
 fa; row "$W" esc - - $'e\033[2Jx'; row "$W" esc2 $'http\033[2Jx' -; out="$(in_tty "$W/bin/bootstrap.sh")"

@@ -37,6 +37,7 @@ elif [[ " $miss " != *" node "* ]]; then ok deps.node "Node.js is $NODE_MIN or n
 section "Settings and job files"
 # Read as text (lib.sh): an unreadable cabinet.env stopped the doctor already. What is left: keys cabinet
 # does not read, unreadable or badly named job files, and commands not approved on this machine.
+[[ -z "$LAYOUT_NOTE" ]] || bad settings.layout "$LAYOUT_NOTE"
 for m in ${SET_UNKNOWN[@]+"${SET_UNKNOWN[@]}"}; do note settings.unknown "$m"; done
 for m in ${JOB_BAD_M[@]+"${JOB_BAD_M[@]}"}; do [[ "$m" == *"not a literal value"* ]] && m+=" (write the value out, or fix the line)"; bad settings.literal "$m"; done
 for m in ${JOB_BADNAME[@]+"${JOB_BADNAME[@]}"}; do n="$(shown "$m")"; bad jobs.name "jobs/$n is not a job name (letters, digits and . _ -, not starting with -), so it is never listed or scheduled: rename it"; done

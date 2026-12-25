@@ -30,6 +30,7 @@ backup() {
 
 # A workspace inside or beside a project points at it by a path relative to itself:
 # moving the workspace alone would break that. Move the project with it by hand.
+[[ -z "$LAYOUT_NOTE" ]] || die "$LAYOUT_NOTE. Put back the project's .git, or the folder name cabinet, then move the whole project folder; if this workspace is in no project, set CABINET_LAYOUT to \"new\" in cabinet.env, then run the move again"
 case "$CABINET_LAYOUT" in
   inside) die "this workspace is cabinet/ inside a project: move the whole project folder instead, then run cabinet/bin/bootstrap.sh" ;;
   beside) die "this workspace points at a project beside it (repos.tsv): move both by hand, fix the path in repos.tsv, then run bin/bootstrap.sh" ;;
