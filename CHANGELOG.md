@@ -6,7 +6,7 @@ Each version says what changed and anything a workspace must do by hand after `n
 
 - `cabinet spec run` no longer ends in a failure trace when `spec check` finds a problem in the spec: at the start it names the problem, and during the run it stops with `<spec> is no longer ready to build: <status>: <problems>`.
 - `cabinet handoff run` handles a plan review in the middle of a build: when the builder stops because the spec's plan needs one, architect reviews the plan and, on a PASS, the builder goes on, instead of the run stopping on a status line that names no commit. It stops when the spec is no longer ready to build by then.
-- In a fix round, `cabinet handoff run` asks the builder to run only the checks the fix touches and attach those logs, leaving the full checks to the last commit before a push.
+- In a fix round, `cabinet handoff run` asks the builder to run only the checks the fix touches and attach those logs, leaving the full checks to the last commit before a push. The rules for reviews and for builders (`.cabinet/rules/reviews.md`, `.cabinet/rules/builders.md`) now say the same; before, the review rule asked for the full suite in every round.
 
 ## 0.8.6 - 24 Nov 2026
 

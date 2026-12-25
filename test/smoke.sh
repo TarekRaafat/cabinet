@@ -2432,7 +2432,7 @@ rm -f "$FS/block-qa"
 grep -q "You are asked again: qa's last verdict covers [0-9a-f,]*, commits since: [0-9a-f,]*\. Read as .cabinet/rules/reviews.md says" "$FS/prompts" \
   || fail "a re-reviewer's prompt: $(grep 'asked again' "$FS/prompts")"
 p="$(grep '^- \*\*A re-review reads only what changed\.\*\*' "$KIT/core/rules/reviews.md")"
-for t in "its own last note, the commits after those its last verdict names" "runs only the test sections those files touch" "The builder still runs the full suite once per review round" "for each one, whether it is fixed" "Any reviewer may read more than the fix, up to the whole change"; do
+for t in "its own last note, the commits after those its last verdict names" "runs only the test sections those files touch" "The builder runs only the checks its fix touches, as the repo's AGENTS.md says to run one part, and attaches those logs; the full checks run once, on the last commit before a push." "for each one, whether it is fixed" "Any reviewer may read more than the fix, up to the whole change"; do
   [[ "$p" == *"$t"* ]] || fail "reviews.md, a re-review: $t"
 done
 echo checked > "$PW/specs/rr.md" && git -C "$PW" add specs/rr.md && git -C "$PW" commit -qm note -- specs/rr.md
