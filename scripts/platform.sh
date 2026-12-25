@@ -35,6 +35,27 @@ trace_stop() {
   echo "$ERR_TAG stopped at ${BASH_SOURCE[1]:-?} line $3: ${2//$'\n'/ } exited $1" >&2
 }
 set -E; trap 'trace_stop $? "$BASH_COMMAND" $LINENO' ERR
+# The absolute, symlink-free form of a path that may not exist yet, walked part by part as the system does:
+# a link to a folder is followed before the next part is read, so link/.. is the folder above the link's
+# target, and a .. after a missing part takes that part off. Parts are cut with %%, never read, so a name
+# holding a newline stays whole; a folder that cannot be entered keeps its name as written.
+abspath() {
+  local p="$1" a="" part t
+  case "$p" in "~") p="$HOME" ;; "~/"*) p="$HOME/${p#"~/"}" ;; /*) ;; *) p="$PWD/$p" ;; esac
+  while [[ -n "$p" ]]; do
+    part="${p%%/*}"
+    [[ "$p" == */* ]] && p="${p#*/}" || p=""
+    case "$part" in
+      ""|.) ;;
+      ..) a="${a%/*}" ;;
+      *) a="$a/$part"
+        if [[ -L "$a" && -d "$a" ]]; then t="$(cd -P "$a" 2>/dev/null && pwd -P)" && a="${t%/}"; fi ;;
+    esac
+  done
+  printf '%s' "${a:-/}"
+}
+# within <path> <folder>: true when path is the folder or inside it.
+within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" || "$a" == "$b"/* ]]; }
 # term_text: text from a workspace or project file on stdin, made safe to print: when stdout was a
 # terminal as this file was sourced (with color or without), each C0 control but tab and newline, DEL, and each C1 control (U+0080 to U+009F, as UTF-8;
 # never a raw byte, so UTF-8 text is unchanged) becomes '?', so it cannot move the cursor, clear the

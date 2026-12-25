@@ -493,28 +493,6 @@ sessions_of() {
     END { flush() }'
 }
 
-# The absolute, symlink-free form of a path that may not exist yet, walked part by part as the system does:
-# a link to a folder is followed before the next part is read, so link/.. is the folder above the link's
-# target, and a .. after a missing part takes that part off. Parts are cut with %%, never read, so a name
-# holding a newline stays whole; a folder that cannot be entered keeps its name as written.
-abspath() {
-  local p="$1" a="" part t
-  case "$p" in "~") p="$HOME" ;; "~/"*) p="$HOME/${p#"~/"}" ;; /*) ;; *) p="$PWD/$p" ;; esac
-  while [[ -n "$p" ]]; do
-    part="${p%%/*}"
-    [[ "$p" == */* ]] && p="${p#*/}" || p=""
-    case "$part" in
-      ""|.) ;;
-      ..) a="${a%/*}" ;;
-      *) a="$a/$part"
-        if [[ -L "$a" && -d "$a" ]]; then t="$(cd -P "$a" 2>/dev/null && pwd -P)" && a="${t%/}"; fi ;;
-    esac
-  done
-  printf '%s' "${a:-/}"
-}
-# within <path> <folder>: true when path is the folder or inside it.
-within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" || "$a" == "$b"/* ]]; }
-
 # projects_root: the owner's projects folder, resolved (docs/layouts.md "Where a repo may live"): the workspace
 # in the around and new layouts, the project around it in inside, and in beside the folder of the first row
 # repos prints (the project cabinet init --beside lists first), cloned or not, only while it sits directly in
@@ -570,7 +548,7 @@ git_part() { [[ "/$1/" == */.[gG][iI][tT]/* ]]; }
 # push-check, the push gate), so a refused row stays guarded. docs/layouts.md, "Where a repo may live".
 row_refused() {
   local name="$1" path="$2" url="$3" files="$4" d a r w rc=0 in=0
-  d="$(repo_dir "$path")" a="$(abspath "$(repo_dir "$path")")"
+  d="$(repo_dir "$path")"; a="$(abspath "$d")"
   if git_part "$name" || git_part "$path" || git_part "$a"; then echo "a .git part in its path"; return 0; fi
   # -L on app/ or app/. looks through the link, so those endings come off first.
   while [[ "$d" == */ || "$d" == */. ]]; do d="${d%.}"; d="${d%/}"; done

@@ -11,7 +11,7 @@ Each version says what changed and anything a workspace must do by hand after `n
 - A `beside` workspace must sit next to its project: `cabinet init --beside --workspace <folder>` refuses any other place, and in a workspace set up elsewhere before this release, bootstrap and backups leave the project out until the workspace is moved next to it ([the steps](docs/layouts.md#beside)). A second repo next to the project moves into the project or the workspace.
 - While a listed repo is not used, no old backup is deleted, since one may hold its only copy, and the backup folder grows meanwhile: `backup create` ends by saying how many archives it kept past `CABINET_BACKUP_KEEP`. The next backup after the row is fixed or removed, by you or by a teammate's commit, deletes every archive past that number at once: copy one elsewhere first if it holds a repo you still want.
 - `cabinet move`, refusing a repo named by a relative path that leaves the workspace, says to move the repo inside the workspace, no longer to give it its absolute path.
-- Paths are resolved as the system does when a `..` follows a symlink or a folder that is not there. A backup folder that does not exist yet and is written with a trailing `/` is now that folder; before, its archives landed in the folder above.
+- Paths are resolved as the system does when a `..` follows a symlink or a folder that is not there. A folder that does not exist yet and is written with a trailing `/` (a backup folder, `cabinet new`, `cabinet init --workspace`) is now that folder; before, it was read as the folder above, so archives landed there.
 
 ## 0.8.6 - 24 Nov 2026
 

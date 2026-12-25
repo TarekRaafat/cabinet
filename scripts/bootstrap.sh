@@ -156,8 +156,8 @@ while IFS=$'\t' read -r name url files link path; do
   if no_git "$repo" "$url"; then
     echo "  $name: a folder without git, kept as it is"
   elif [[ ! -e "$repo/.git" ]]; then
-    [[ "$url" == - ]] && { echo "  $name: no repo at $repo and no clone URL in repos.tsv"; continue; }
-    url_ok "$url" || { echo "  $name: '$url' is not a git URL, not cloned"; failures=1; continue; }
+    [[ "$url" == - ]] && { echo "  $name: no repo at $(printf '%s' "$repo" | term_text) and no clone URL in repos.tsv"; continue; }
+    url_ok "$url" || { echo "  $name: '$(printf '%s' "$url" | term_text)' is not a git URL, not cloned"; failures=1; continue; }
     # One repo that cannot be reached never stops the rest of the setup.
     [[ "$url" == ./* || "$url" == ../* ]] && url="$WS/$url"
     run git clone -- "$url" "$repo" || { echo "  $name: clone failed (see above); everything else continues"; failures=1; continue; }

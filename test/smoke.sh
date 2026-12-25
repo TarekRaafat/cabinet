@@ -6004,8 +6004,8 @@ st=0; o="$(cd "$MW" && "$F" move "$T/mv-new" 2>&1)" || st=$?
 grep -qF 'beside (../mv-beside)' <<<"$o" && grep -qF 'odd (x/../../mv-beside)' <<<"$o" && grep -qF 'Move each repo inside the workspace, fix its path in repos.tsv' <<<"$o" && ! grep -q 'absolute path' <<<"$o" && ! grep -qF 'app (' <<<"$o" || fail "the refusal does not name each ../ row and what to do: $o"
 (cd "$MW" && "$F" move "$T/mv-new" --dry-run) >/dev/null 2>&1 && fail "move --dry-run with a ../ repo was not refused"
 # With that row absolute, the move goes ahead and the session follows the workspace. That repo is outside, so
-# session start refuses it now: s2 stands for a session made before that (0.8.7), which move still repairs and
-# session end still ends.
+# session start refuses it: s2 stands for a session made before repo folders had to be inside, which move still
+# repairs and session end still ends.
 grep -v 'mv-beside' "$MW/repos.tsv" > "$T/mv-tsv"; printf 'beside\t-\t-\tno\t%s\n' "$T/mv-beside" >> "$T/mv-tsv"; cat "$T/mv-tsv" > "$MW/repos.tsv"; git -C "$MW" commit -qam "absolute"
 (cd "$MW" && "$F" session start s1 --repo app) >/dev/null || fail "session start s1"
 (cd "$MW" && "$F" session start s2 --repo beside) >/dev/null 2>&1 && fail "session start in a repo outside the projects folder"
@@ -6929,8 +6929,8 @@ o="$(L delete-plan incoming "$x/t" --git "$x/g" HEAD HEAD --keep "$x/k" --dry-ru
 # 39. A repo outside T, restored from the archived repos.tsv, changes only after the one question.
 x="$T/nc-$n"; mkdir -p "$x/docs"; git init -q "$x"; echo a > "$x/docs/a.md"
 printf 'nc\t-\t-\tno\t%s\n' "$x" >> "$W/repos.tsv"; git -C "$W" commit -qam nc
-# A backup leaves such a repo out since 0.8.7: the archive stands for one made before, with row_refused off in this
-# workspace's copy of lib.sh.
+# A backup leaves such a repo out: the archive stands for one made before repo folders had to be inside, with
+# row_refused off in this workspace's copy of lib.sh.
 cp -p "$W/bin/lib.sh" "$T/rr-lib"; echo 'row_refused() { return 1; }' >> "$W/bin/lib.sh"; A39="$(bk rr-a39)"; cat "$T/rr-lib" > "$W/bin/lib.sh"
 rm -rf "$x"; mkdir "$x"; printf mine > "$x/docs"
 fresh r39; b4="$(dsnap "$T/r39")"; bk="$(dsnap "$x")"
@@ -11386,7 +11386,10 @@ for x in "" --dry-run; do
   run in_dir "$R/c/proj" "$F" init --yes --beside --workspace "$R/c/other/hq" $x
   ((st == 1)) && grep -qF "a beside workspace goes next to its project: choose a folder in $R/c" <<<"$out" && [[ ! -e "$R/c/other" ]] || fail "criterion 18 (i) $x: exit $st: $out"
 done
-run in_dir "$R/c/proj" "$F" init --yes --beside --workspace "$R/c/hq"; ((st == 0)) && grep -q $'\t../proj$' "$R/c/hq/repos.tsv" || fail "criterion 18 (i), next to it: exit $st: $out"
+run in_dir "$R/c/proj" "$F" init --yes --beside --workspace "$R/c/hq/"; ((st == 0)) && grep -q $'\t../proj$' "$R/c/hq/repos.tsv" || fail "criterion 18 (i), next to it, a missing folder with a trailing /: exit $st: $out"
+run in_dir "$R/c/proj" "$F" init --yes --beside --workspace ../hq2/; ((st == 0)) && [[ -f "$R/c/hq2/repos.tsv" ]] || fail "criterion 18 (i), a relative one with a trailing /: exit $st: $out"
+run "$F" -C "$R/c/hq" config --yes --backup-dir "$R/c/newbk/"; ((st == 0)) && grep -qxF "CABINET_BACKUP_DIR=\"$R/c/newbk\"" "$R/c/hq/cabinet.env" || fail "criterion 18 (i), config --backup-dir with a trailing /: exit $st: $out"
+run "$F" new "$R/c/fresh/" --yes; ((st == 0)) && [[ -f "$R/c/fresh/cabinet.env" ]] || fail "new with a trailing /: exit $st: $out"
 # 18 (ii). A workspace set up elsewhere by an older kit, and the steps of docs/layouts.md, "beside".
 local OW="$R/b/other/proj-hq" LB=ai.cabinet.proj-hq
 bfix --backup-dir "$R/bk18"; mkdir -p "$R/b/other"; first - ../../proj; mv "$BW" "$OW"
@@ -11465,7 +11468,11 @@ for x in "a .git part" symlinked; do grep -qF -- "$x" "$KIT/docs/layouts.md" || 
 for f in layouts troubleshooting; do ! tr -d '`' < "$KIT/docs/$f.md" | grep -F 'or give it a .git' || fail "criterion 15: $f.md still offers a .git"; done
 for f in layouts troubleshooting commands agent-setup; do grep -qF "must sit next to its project" "$KIT/docs/$f.md" || fail "criterion 15: $f.md"; done
 for f in backups commands troubleshooting; do grep -qF "no old backup is deleted" "$KIT/docs/$f.md" && grep -qF "at once" "$KIT/docs/$f.md" || fail "criterion 19 (v), N1: $f.md"; done
-fa; wsrm "$W" || true; wsrm "$R/c/hq" || true
+! grep -qF 'one elsewhere is listed' "$KIT/templates/workspace/README.md" && grep -qF 'another letter case' "$KIT/docs/troubleshooting.md" || fail "criterion 15: a repo elsewhere, or the letter case"
+# A path or URL with a control character shows it as ? in a terminal.
+fa; row "$W" esc - - $'e\033[2Jx'; row "$W" esc2 $'http\033[2Jx' -; out="$(in_tty "$W/bin/bootstrap.sh")"
+grep -qF 'e?[2Jx and no clone URL' <<<"$out" && grep -qF "'http?[2Jx' is not a git URL" <<<"$out" && ! grep -q $'\033\[2J' <<<"$out" || fail "a control character in repos.tsv reached the terminal: $out"
+fa; for x in "$W" "$R/c/hq" "$R/c/hq2" "$R/c/fresh"; do wsrm "$x" || true; done
 export HOME="$oh" GIT_CONFIG_GLOBAL="$og"
   return 0   # a last "check && fail" line must not end the run
 }

@@ -2,7 +2,7 @@
 
 The folder that holds the files that tie the @@PROJECT@@ repos together, and usually the repos themselves: the agent rules, the handoff log, each repo's local-only files, and the guardrails that keep the owner in control of anything that leaves the machine. Built on the Cabinet kit (version in `.cabinet/version`).
 
-This repo is private and tracks only its own files. Each product repo has its own `.git`: one inside this folder is ignored here, and one elsewhere is listed in `repos.tsv` with its path.
+This repo is private and tracks only its own files. Each product repo has its own `.git`: one inside this folder is ignored here, and the path column of `repos.tsv` points at a project this workspace sits beside or inside.
 
 | Start with | |
 |---|---|
