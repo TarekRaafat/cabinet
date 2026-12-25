@@ -28,20 +28,20 @@
 #       chief-of-staff routes it (one handoff per builder, --spec), each builder writes its plan, and
 #       for more than one repo or any critical area architect reviews the plan; then each of its handoffs to one builder is
 #       run in order (bin/handoff.sh run, with --retries); a routing request or a review filed --spec
-#       is not its work, and a done one whose commits are all in one version tag is passed over. It stops at the
-#       first step that does not finish, as handoff run does, or when check finds a problem in the spec, and
+#       is not its work. It stops at the first step that does not finish, as handoff run does, or when check
+#       finds a problem in the spec, and
 #       says why. Logged as run-<spec>.log; routing, plans and review are recorded under the
 #       spec's path in the spend file, each handoff's runs under its ID. A released spec (check) is
 #       refused with check's line for it, exit 1, before any step.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
-# spec_py check <spec>... | released <repo> <commit> <spec>... | tag <commit>... | record <spec> <role> <verdict> <date> <note>: reads and writes specs.
+# spec_py check <spec>... | released <repo> <commit> <spec>... | record <spec> <role> <verdict> <date> <note>: reads and writes specs.
 spec_py() {
   local mode=$1; shift
   node "$LIBJS" "spec-$mode" "$WS" "$@"
 }
-# The repos.tsv repos and their folders, "<name><TAB><folder>" per line (REPOS for spec-check, spec-released and spec-tag).
+# The repos.tsv repos and their folders, "<name><TAB><folder>" per line (REPOS for spec-check and spec-released).
 repo_folders() { local name url files link path; while IFS=$'\t' read -r name url files link path; do printf '%s\t%s\n' "$name" "$(repo_dir "$path")"; done < <(repos 2>/dev/null); }
 # all_specs: every spec in specs/, by file name, one per line.
 all_specs() { local f; for f in "$WS"/specs/*.md; do [[ -f "$f" ]] || continue; case "${f##*/}" in _template.md|ROADMAP.md) continue ;; esac; echo "specs/${f##*/}"; done; }
@@ -137,7 +137,7 @@ echo "$spec: $role $verdict recorded and committed"
 
 s_run() {
 usage="usage: bin/spec.sh run <spec> [--retries <n>] [--dry-run]"
-local spec="" retries=2 dry=0 routed=0 step=0 st works w r o x c total out="" ran rd bc released
+local spec="" retries=2 dry=0 routed=0 step=0 st works w r o x c total out="" ran rd
 local -a pass
 pass=()
 while (($#)); do
@@ -227,19 +227,14 @@ while :; do
     [[ "$(sc | json -r '$.plan_review')" =~ ^(PASS|BLOCK)$ ]] || stop "architect recorded no review of the plan in $spec"
     continue
   fi
-  ran="" released=""
+  ran=""
   for w in $works; do
     # A work entry that is done, names no commit and has no open review (a plan fix) has nothing to build
     # or push: passed over, by name (Rule 6). One that names a commit, or has a review, is run.
     rd="$(readiness)"
-    if [[ "$(json -r --arg i "$w" '$[$i].status_now' <<<"$rd")" == done ]]; then
-      bc="$(build_commits "$w" <<<"$rd" | json -r '$.named.join(" ")')"
-      if [[ -z "$bc" && "$(json --arg i "$w" 'reviewsOf($, $i).some((k) => !statusClosed($[k].status_now))' <<<"$rd")" == false ]]; then
-        say "$w is done and names no commit, with no review: nothing to build or push, passed over"; continue
-      fi
-      # Nor has one whose commits one version tag of its repo all holds: an earlier release's build.
-      x=""; [[ -z "$bc" ]] || x="$(REPOS="$(repo_folders)" spec_py tag $bc)"
-      if [[ -n "$x" ]]; then released=1; say "$w is done and released in $x: passed over"; continue; fi
+    if [[ "$(json --arg i "$w" '$[$i].status_now == "done" && !reviewsOf($, $i).some((k) => !statusClosed($[k].status_now))' <<<"$rd")" == true \
+      && "$(build_commits "$w" <<<"$rd" | json '$.named.length')" == 0 ]]; then
+      say "$w is done and names no commit, with no review: nothing to build or push, passed over"; continue
     fi
     ran+="$w"$'\n'
     # A dry run prints each entry's next step in turn: one ready to push (or done) goes on to the next,
@@ -264,7 +259,6 @@ while :; do
       case "$r" in *". Run time: "*) r="${r%. Run time: *}" ;; esac
       stop "$w did not reach ready to push, so the rest of $spec waits: ${r:-its run ended with exit $x and printed nothing; see $LOGDIR/run-$w.log}"; }
   done
-  [[ -n "$ran" || -z "$released" ]] || stop "all the work of $spec is released, so there is nothing to push: set it to shipped"
   [[ -n "$ran" ]] || stop "$spec has no work that names a commit, so nothing is ready to push"
   # What it cost: routing, plans and review under the spec, each handoff's runs under its ID.
   total="$(awk -F'\t' -v l=" $spec $(printf '%s' "$ran" | tr '\n' ' ') " 'index(l, " " $2 " ") { t += $4 } END { printf "%.6f", t }' "$SPEND" 2>/dev/null || echo 0)"

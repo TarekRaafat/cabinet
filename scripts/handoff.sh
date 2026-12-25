@@ -55,8 +55,7 @@
 #       builder (the one addressee that builds, else null), addressees (the names on To:, lower case),
 #       areas (the critical areas its verdicts' commits, its spec or, once done, its status line's commits
 #       change), unreviewed (for done work run takes for a role that is not a builder with no review entry,
-#       the areas its status line's commits change, but for a commit every reviewer those areas name has passed on
-#       some entry, or one that such a commit beside it exactly reverts; else []) and unread_verdicts (PASS, BLOCK or CHANGES written outside a "- Verdict:" line, not read;
+#       the areas its status line's commits change; else []) and unread_verdicts (PASS, BLOCK or CHANGES written outside a "- Verdict:" line, not read;
 #       the title and the sender's lines (From, Changed, Needed, Depends on, Way back, Evidence, Spec, Size) are not read, so a line asking for a verdict is not one).
 #       --ready: only the entries ready for the owner to push.
 #   bin/handoff.sh run <ID> [--retries <n>] [--dry-run]
@@ -876,7 +875,7 @@ build() {
   done
 }
 # plan_step: when the work is a spec's and check says its plan needs an architect review it has not passed,
-# architect reviews it, as in spec run: back only on a PASS. Returns 1 when there is no such review to do.
+# architect reviews it, as in spec run: back only on a PASS, with the spec still ready to build. Returns 1 when there is no such review to do.
 plan_step() {
   local s c p o
   s="$(json -r --arg i "$id" '$[$i].spec' <<<"$rd")"
@@ -892,10 +891,13 @@ plan_step() {
     c="$("$WS/bin/spec.sh" check "$s" --json 2>/dev/null)" || true
   fi
   case "$(json -r '$[0].plan_review' <<<"$c")" in
-    PASS) return 0 ;;
-    BLOCK) stop "architect blocked the plan in $s: the builders revise it (its note says why), then run again" ;;
+    PASS) ;;
+    BLOCK) stop "architect blocked the plan in $s: the builders revise it (its note says why) and set the spec to ready, then run again" ;;
     *) stop "architect recorded no review of the plan in $s" ;;
   esac
+  # The builder's step can have changed more than the plan: a criterion qa passed, or the status.
+  json -e '/^(ready|building)$/.test($[0].status) && $[0].problems.length == 0' <<<"$c" >/dev/null \
+    || stop "$s is no longer ready to build: $(json -r '[$[0].status || "no status", $[0].problems.join("; ")].filter(Boolean).join(": ")' <<<"$c" | term_text) (bin/spec.sh check $s)"
 }
 build_step() {
   if [[ -n "$worker" ]]; then
