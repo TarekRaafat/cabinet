@@ -2,6 +2,14 @@
 
 Each version says what changed and anything a workspace must do by hand after `npx cabinet update`, which prints these entries.
 
+## 0.8.7 - Unreleased
+
+- `cabinet spec run` no longer ends in a failure trace when `spec check` finds a problem in the spec: at the start it names the problem, and during the run it stops with `<spec> is no longer ready to build: <status>: <problems>`.
+- `cabinet spec run` goes on past a build an earlier release shipped: a done work entry whose commits are all in one version tag prints `<ID> is done and released in <repo> <tag>: passed over`, and when all the work is released the run says to set the spec to `shipped`.
+- `cabinet handoff run` handles a plan review in the middle of a build: when the builder stops because the spec's plan needs one, architect reviews the plan and, on a PASS, the builder goes on, instead of the run stopping on a status line that names no commit.
+- A base commit or a reverted one on a status line is no longer taken for unreviewed work: `cabinet handoff run`, `cabinet handoff archive` and the doctor's `handoffs.unreviewed` accept a commit that every reviewer it needs passed on another entry, and one undone by an exact revert named beside it that is itself reviewed. `cabinet push-check` is unchanged.
+- In a fix round, `cabinet handoff run` asks the builder to run only the checks the fix touches and attach those logs, leaving the full checks to the last commit before a push.
+
 ## 0.8.6 - 24 Nov 2026
 
 - `cabinet config --slug` carries this week's spending to the new log folder, so the weekly budget still stops scheduled runs after the change; the old folder's `spend.tsv` is only read. It no longer advises removing the old backup key: it says to keep `cabinet.<old>.backup` while any archive named with the old slug is kept, since restore reads the key named in the archive's file name. If the spending cannot be carried, the slug is not changed.

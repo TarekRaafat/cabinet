@@ -10078,18 +10078,18 @@ rcm() { echo "$1" >> "$RW/$2/a.txt"; git -C "$RW/$2" commit -qam "$1"; git -C "$
 rst() { sedi "/^### $1:/,/^### /s/^- Status: .*/- Status: $2/" "$RW/HANDOFFS.md"; git -C "$RW" commit -qm "status of $1" -- HANDOFFS.md; }
 # rwork <title> [<repo> [<spec>]]: work for the repo's builder, filed --spec <spec>, or --small without one; prints its ID.
 rwork() { local i k=(--small); [[ -z "${3:-}" ]] || k=(--spec "$3"); i="$(rhs add --from chief-of-staff --to "${2:-app}" "${k[@]}" --changed "Nothing yet." --needed "$1" "$1")" || fail "add: $i"; echo "${i%% *}"; }
-# rrev <W> <commits>: a review of W on which every reviewer it needs records PASS naming the commits; prints its ID.
+# rrev <W> <commits> [<role>]: a review of W on which every reviewer it needs (but <role>) records PASS naming the commits; prints its ID.
 rrev() { local i x; i="$(rhs add --from web --to "qa, security" --changed built --needed verify --depends-on "$1" --evidence https://example.com/p "Review $1")" || fail "add a review: $i"; i="${i%% *}"
   for x in $(rhs list --json | j -r --arg v "$i" '$.find((h) => h.id == $v).needs.join(" ")'); do
-    rhs record "$i" --role "$x" PASS --commits "$2" --note specs/adr/plan.md >/dev/null || fail "record $x PASS on $i"
+    [[ "$x" == "${3:-}" ]] || rhs record "$i" --role "$x" PASS --commits "$2" --note specs/adr/plan.md >/dev/null || fail "record $x PASS on $i"
   done; echo "$i"; }
 # rplans <spec>: a plan for app and api, committed.
 rplans() { L sub-all "$RW/$1" '/(## Plan\n\n.*?\n)(\n## Reviews)/s' "\$1"$'\n'"### app"$'\n\n'"- the app change"$'\n\n'"### api"$'\n\n'"- the api change"$'\n'"\$2"; git -C "$RW" commit -qm "plans of $1" -- "$1"; }
 # (1) The build prompt names only the work's own commits.
 a="$(rwork "Own commits")"; out="$(rb handoff run "$a")" || fail "(1) a run: $out"
 grep -qF "then set $a to done, naming on its status line each commit you made, and no commit the work did not make, such as a base it built on." "$RS/prompts" || fail "(1) the prompt: $(tail -1 "$RS/prompts")"
-# A base commit c0 only another entry's review passed, on the status line beside the work's own c1.
-b="$(rwork "The base")"; c0="$(rcm base app)"; rst "$b" "done ($today) Built in app $c0."; rrev "$b" "$c0" >/dev/null
+# A base commit c0 only another entry's review names, one its reviewer qa has not passed, on the status line beside the work's own c1.
+b="$(rwork "The base")"; c0="$(rcm base app)"; rst "$b" "done ($today) Built in app $c0."; rrev "$b" "$c0" qa >/dev/null
 a="$(rwork "On the base")"; c1="$(rcm own app)"; rst "$a" "done ($today) Built in app $c1 on $c0."; rrev "$a" "$c1" >/dev/null
 n="$(rargs)"; rc=0; out="$(rb handoff run "$a")" || rc=$?
 [[ $rc == 1 && "$(rargs)" == "$n" && "$(grep -v '^Log: ' <<<"$out" | tail -1)" == "Stopped: $a names $c0, which no passed review covers: the builder hands on with --depends-on $a; a commit this work did not make, such as a base it built on, comes off its status line" ]] \
@@ -11044,6 +11044,216 @@ grep -qxF "After cabinet config --slug, keep the old key (cabinet.<old slug>.bac
 awk '/^## /{on = /^## 0\.8\.6 /} on' "$KIT/CHANGELOG.md" | grep -qF -- '--slug' || fail "criterion 9: CHANGELOG"
 HOME="$SH" wsrm "$W"
   return 0
+}
+
+section "run-tool stops: the check's problem, released work, a plan review, base and reverted commits, fix rounds" ""
+s138() {
+local RW FS out rc a b c1 c2 c3 c4 c5 cb cw W W1 W2 V n x t today; local -a wall
+today="$(date +%F)" wall=(qa security code-reviewer)
+# rt_ws <name> [<areas>]: fixture P: pipe_setup's workspace (RW, its state folder FS) with app built by backend,
+# the critical area x over workspace/specs/x/ reviewed by security, and specs/s.md, ready, its criteria and its
+# plan for app passed.
+rt_ws() { RW="$T/$1" FS="$T/$1-state"; pipe_setup "$RW" "$FS" --roles "qa security code-reviewer architect design-lead"
+  sedi 's/^| `app` | The web app | web |$/| `app` | The app | backend |/' "$RW/AGENTS.md"
+  L before "$RW/AGENTS.md" '/^\| none yet \|/' '| x | `workspace/specs/x/` | security | the note | none |'
+  mkdir -p "$RW/specs/qa" "$RW/specs/adr"; echo ok > "$RW/specs/qa/n.md"; echo ok > "$RW/specs/adr/n.md"
+  cat > "$RW/specs/s.md" <<SPEC
+---
+feature: s
+status: ready
+repos: [app]
+areas: [${2:-}]
+---
+
+# S
+
+## Rules
+
+One rule.
+
+## Acceptance criteria
+
+- A valid password signs in.
+
+## Decisions
+
+| # | Question | Options | Recommendation | Owner answer (date) |
+|---|---|---|---|---|
+
+## Plan
+
+### app
+
+- the app change
+
+## Reviews
+
+SPEC
+  git -C "$RW" add -A; git -C "$RW" commit -qm fixture
+  rt_ws_do spec record specs/s.md --role qa PASS --note specs/qa/n.md >/dev/null && rt_ws_do spec record specs/s.md --role architect PASS --note specs/adr/n.md >/dev/null \
+    && rt_ws_do spec check specs/s.md >/dev/null || fail "test setup: a ready spec in $1"
+  grep -q '^| `app` .* backend |$' "$RW/AGENTS.md" && grep -q '^| x | ' "$RW/AGENTS.md" || fail "test setup: AGENTS.md in $1"
+  # pipe_setup's fake agent tool, with backend building app and an acknowledged entry closed as an open one is,
+  # behind the modes this section adds, each a file in $FS: plan (backend stops for a plan review that many
+  # times, changing the plan; with plan-same not the second time; with plan-building setting the spec building;
+  # with plan-drop taking the plan out), plan-criterion (its planning step changes a criterion), arch-block and
+  # arch-silent (what architect records), word (what a blocking reviewer records, in place of BLOCK).
+  mkdir -p "$T/rtfakes"
+  { cat <<'FAKE'
+#!/bin/bash
+ag="" pr=""
+for a in "$@"; do case "$prev" in --agent) ag="$a" ;; esac; case "$a" in "Pick up handoff"*|"Write your plan for "*|"Review the plan in "*) pr="$a" ;; esac; prev="$a"; done
+said() { printf '%s\n' "$pr" >> "$FS/prompts"; echo '{"type":"result","result":"done","total_cost_usd":0.01}'; exit 0; }
+n="$(cat "$FS/plan" 2>/dev/null || echo 0)"
+if [[ "$ag" == backend && "$pr" == "Pick up handoff"* && $n -gt 0 ]]; then
+  echo $((n - 1)) > "$FS/plan"; h="$(printf '%s' "$pr" | grep -oE 'H-[0-9]{8}-[0-9]+' | head -1)"
+  if [[ -f "$FS/plan-drop" ]]; then sed -i.bak '/^### app$/d; /^- the app change/d' specs/s.md
+  elif [[ ! -f "$FS/plan-same" || ! -f "$FS/planned" ]]; then sed -i.bak "s/^- the app change.*/- the app change, for $h $n/" specs/s.md; fi
+  [[ ! -f "$FS/plan-building" ]] || sed -i.bak 's/^status: ready$/status: building/' specs/s.md
+  : > "$FS/planned"; rm -f specs/s.md.bak; git commit -qm "plan changed" -- specs/s.md || true
+  sed -i.bak "/^### $h:/,/^### /s/^- Status: open.*/- Status: acknowledged ($(date +%F)) the plan changed, waiting for its review/" HANDOFFS.md; rm HANDOFFS.md.bak
+  git commit -qm "waiting" -- HANDOFFS.md || true; said
+fi
+if [[ "$ag" == architect && -f "$FS/arch-silent" ]]; then said; fi
+if [[ "$ag" == architect && -f "$FS/arch-block" ]]; then bin/spec.sh record specs/s.md --role architect BLOCK --note specs/adr/n.md >/dev/null; said; fi
+if [[ "$pr" == "Write your plan for "* && -f "$FS/plan-criterion" ]]; then sed -i.bak 's/^- A valid password signs in\.$/- A valid password signs in, once./' specs/s.md; rm specs/s.md.bak; fi
+FAKE
+    sed -e 1d -e 's/ && repo=api$/ \&\& repo=app/' -e 's/Status: open\.\*/Status: [oa].*/' -e 's/v=BLOCK;/v="$(cat "$FS\/word" 2>\/dev\/null || echo BLOCK)";/' "$T/pfakes/claude"
+  } > "$T/rtfakes/claude"; chmod +x "$T/rtfakes/claude"; bash -n "$T/rtfakes/claude" || fail "test setup: the fake"
+}
+rt_ws_do() { local n="$1"; shift; (cd "$RW" && "bin/$n.sh" "$@"); }
+rt() { FS="$FS" PATH="$T/rtfakes:$PATH" unest rt_ws_do "$@"; }
+# rt_work <title> [--small]: work for backend, filed --spec specs/s.md; prints its ID.
+rt_work() { local i k=(--spec specs/s.md); [[ -z "${2:-}" ]] || k=(--small); i="$(rt_ws_do handoff add --from chief-of-staff --to backend "${k[@]}" --changed "Nothing yet." --needed "$1" "$1")" || fail "add: $i"; echo "${i%% *}"; }
+rt_st() { sedi "/^### $1:/,/^### /s/^- Status: .*/- Status: $2/" "$RW/HANDOFFS.md"; git -C "$RW" commit -qm "status of $1" -- HANDOFFS.md; }
+# rt_rev <W> <commits> <role>...: a review of W on which each role records PASS naming the commits; prints its ID.
+rt_rev() { local i w="$1" c="$2"; shift 2; i="$(rt_ws_do handoff add --from backend --to "qa, security" --changed built --needed verify --depends-on "$w" --evidence https://example.com/p "Review $w")" || fail "add a review: $i"; i="${i%% *}"
+  while (($#)); do rt_ws_do handoff record "$i" --role "$1" PASS --commits "$c" --note specs/qa/n.md >/dev/null || fail "record $1 PASS on $i"; shift; done; echo "$i"; }
+rt_cm() { echo "$1" >> "$RW/app/a.txt"; git -C "$RW/app" commit -qam "$1"; git -C "$RW/app" rev-parse --short HEAD; }
+# rt_stop <label> <stop line>: the last run (out, rc) exited 1, its last line but the Log line is the stop, and it did not crash.
+rt_stop() { [[ $rc == 1 && "$(tail -1 <<<"$out")" == "Log: "* && "$(sed '$d' <<<"$out" | tail -1)" == "Stopped: $2" ]] && rt_calm || fail "$1 (exit $rc): $out"; }
+rt_ready() { [[ $rc == 0 && "$(tail -1 <<<"$out")" == "$2 is ready to push: "* ]] && rt_calm || fail "$1 (exit $rc): $out"; }
+rt_calm() { ! grep -q 'stopped at bin/' <<<"$out"; }
+rt_run() { rc=0; out="$(rt "$@")" || rc=$?; }
+rt_unrev() { bash -c 'cd "$0" && source bin/lib.sh && readiness' "$RW" | j -r --arg i "$1" '$[$i].unreviewed.join(",")'; }
+rt_doc() { (rt_ws_do doctor --json || true) | j -r '$.results.find((c) => c.id == "handoffs.unreviewed")?.message ?? ""'; }
+rt_modes() { rm -f "$FS"/plan* "$FS"/arch-*; }
+
+# Criterion 1: the spec check finds a problem at the start: today's refusal, never a failure trace.
+rt_ws rt-a; W="$(rt_work "Sign in")"
+cp "$RW/specs/s.md" "$T/rt-s.md"; sedi 's/^- A valid password signs in\.$/- Changed./' "$RW/specs/s.md"; git -C "$RW" commit -qm "criterion" -- specs/s.md
+rc=0; rt_ws_do spec run specs/s.md >"$T/rt.out" 2>"$T/rt.err" || rc=$?
+[[ $rc == 1 && "$(cat "$T/rt.err")" == "specs/s.md is not ready to build: ready: the acceptance criteria changed since qa passed it (bin/spec.sh check specs/s.md)" && ! -s "$T/rt.out" ]] || fail "criterion 1 (exit $rc): $(cat "$T/rt.out" "$T/rt.err")"
+rt_run spec run specs/missing.md; [[ $rc != 0 ]] && rt_calm || fail "criterion 1, no such spec (exit $rc): $out"
+# Criterion 2: the planning step breaks the spec: the run stops, naming the problem, before any work.
+cp "$T/rt-s.md" "$RW/specs/s.md"; sedi '/^### app$/d; /^- the app change$/d' "$RW/specs/s.md"; sedi 's/^## Plan$/&\
+\
+How it will be built./' "$RW/specs/s.md"; git -C "$RW" commit -qm "no plan" -- specs/s.md
+: > "$FS/plan-criterion"; rt_run spec run specs/s.md; rt_modes
+x="specs/s.md is no longer ready to build: ready: the acceptance criteria changed since qa passed it (bin/spec.sh check specs/s.md)"
+rt_stop "criterion 2" "$x"; grep -q "^backend: plans app$" <<<"$out" && ! grep -q "^running $W" <<<"$out" || fail "criterion 2, the steps: $out"
+grep -qF "Stopped: $x" "$HOME/$LOGS/rt-a/run-s.log" && grep -qF "$x" "$HOME/$LOGS/rt-a/run-spec-s.stopped" || fail "criterion 2: the log and the stopped mark"
+wsrm "$RW"
+
+# Criteria 4, 3 and 5: a done entry is passed over only when one version tag holds every commit it names.
+rt_ws rt-b; W1="$(rt_work "The first release")"; c1="$(rt_cm one)"; rt_st "$W1" "done ($today) Built in app $c1."
+V="$(rt_rev "$W1" "$c1" "${wall[@]}")"; rt_st "$V" "done ($today)"; W2="$(rt_work "The next release")"
+git -C "$RW/app" tag v0.0.1-rc1; git -C "$RW/app" tag latest   # no version tags
+rt_run spec run specs/s.md; grep -qx "running $W1" <<<"$out" || fail "criterion 4: $out"
+rt_stop "criterion 4" "$W1 did not reach ready to push, so the rest of specs/s.md waits: $W1 is done, but no review handoff depends on it: the builder hands on with --depends-on $W1"
+git -C "$RW/app" tag v0.0.10; git -C "$RW/app" tag v0.0.1; x="$W1 is done and released in app v0.0.1: passed over"
+c2="$(rt_cm two)"; rt_st "$W1" "done ($today) Built in app $c1 and $c2."
+rt_run spec run specs/s.md; grep -qx "running $W1" <<<"$out" && ! grep -q "passed over" <<<"$out" || fail "criterion 5: $out"
+rt_st "$W1" "done ($today) Built in app $c1."
+rt_run spec run specs/s.md --dry-run; [[ $rc == 0 && "$out" == "$x"$'\n'"backend: builds $W2" ]] || fail "criterion 3, the dry run (exit $rc): $out"
+rt_run spec run specs/s.md; rt_ready "criterion 3" specs/s.md
+grep -qxF "$x" <<<"$out" && grep -qx "running $W2" <<<"$out" && ! grep -q "^running $W1" <<<"$out" && grep -qF "$x" "$HOME/$LOGS/rt-b/run-s.log" || fail "criterion 3: $out"
+tail -1 <<<"$out" | grep -qF "all its work ($W2) passed review" || fail "criterion 3, the closing line: $out"
+rt_ws_do handoff archive >/dev/null; ! grep -q "^### $W1:" "$RW/HANDOFFS.md" || fail "criterion 3: $W1 is not archived"
+rt_run spec run specs/s.md; rt_ready "criterion 3, archived" specs/s.md; grep -qxF "$x" <<<"$out" && ! grep -q "^running $W1" <<<"$out" || fail "criterion 3, archived: $out"
+git -C "$RW/app" tag v0.0.11; rt_run spec run specs/s.md
+rt_stop "criterion 3, all released" "all the work of specs/s.md is released, so there is nothing to push: set it to shipped"
+grep -qxF "$W2 is done and released in app v0.0.11: passed over" <<<"$out" && ! grep -q "^running " <<<"$out" || fail "criterion 3, all released: $out"
+wsrm "$RW"
+
+# Criteria 6 to 9: a build that stops for a plan review gets it from architect, then goes on.
+rt_ws rt-c x
+rt_steps() { grep -E '^[a-z-]+: (builds|reviews the plan)' <<<"$out" || true; }
+W="$(rt_work "Plan first")"; echo 1 > "$FS/plan"; : > "$FS/plan-building"; rt_run handoff run "$W"; rt_ready "criterion 6" "$W"
+[[ "$(rt_steps)" == "backend: builds $W"$'\n'"architect: reviews the plan in specs/s.md"$'\n'"backend: builds $W" ]] && ! grep -qE 'names no commit|filed no review handoff' <<<"$out" || fail "criterion 6: $out"
+grep -qF "Review the plan in specs/s.md as your role says, then record bin/spec.sh record specs/s.md --role architect PASS|BLOCK --note specs/adr/<note>.md." "$FS/prompts" || fail "criterion 6: architect's prompt"
+rt_modes; sedi 's/^status: building$/status: ready/' "$RW/specs/s.md"; git -C "$RW" commit -qm ready -- specs/s.md
+W="$(rt_work "Blocked")"; echo 1 > "$FS/plan"; : > "$FS/arch-block"; rt_run handoff run "$W"
+rt_stop "criterion 7" "architect blocked the plan in specs/s.md: the builders revise it (its note says why), then run again"
+[[ "$(rt_steps | grep -c '^backend: ')" == 1 ]] || fail "criterion 7: the builder ran again: $out"
+rt_modes; W="$(rt_work "No review")"; echo 1 > "$FS/plan"; : > "$FS/arch-silent"; rt_run handoff run "$W"
+rt_stop "criterion 8" "architect recorded no review of the plan in specs/s.md"
+rt_modes; W="$(rt_work "Stops twice")"; echo 2 > "$FS/plan"; : > "$FS/plan-same"; rt_run handoff run "$W"
+rt_stop "criterion 9" "backend ran but $W's status line names no commit: the builder sets it to done naming each commit it made"
+[[ "$(rt_steps | grep -c '^architect: ')" == 1 && "$(rt_steps | grep -c '^backend: ')" == 2 ]] || fail "criterion 9, the steps: $out"
+rt_modes; W="$(rt_work "Every time a new plan")"; echo 99 > "$FS/plan"; rt_run handoff run "$W"
+rt_stop "Rule 3, the step limit" "more steps than any piece of work takes; the owner looks at it"
+[[ "$(rt_steps | wc -l | tr -d ' ')" == 30 ]] || fail "Rule 3, the step limit: $(rt_steps | wc -l) steps"
+rt_modes; W="$(rt_work "No plan")"; echo 1 > "$FS/plan"; : > "$FS/plan-drop"; rt_run handoff run "$W"
+rt_stop "Rule 3, a missing plan" "backend wrote no plan for app in specs/s.md"
+wsrm "$RW"
+
+# Criterion 10: a commit its area's reviewer passed on another entry, in an archive, is not unreviewed.
+rt_ws rt-d; mkdir -p "$RW/specs/x" "$RW/handoffs"
+rt_x() { printf '%s\n' "$1" > "$RW/specs/x/a.md"; git -C "$RW" add specs/x/a.md; git -C "$RW" commit -qm "x: $1" -- specs/x/a.md; git -C "$RW" rev-parse --short HEAD; }
+# rt_arch <verdict line>...: entry B, done, in handoffs/archive-2026-11.md, with these verdicts.
+rt_arch() { { printf '# Archive\n\n### H-20261101-01: The base\n- From: chief-of-staff -> To: qa, security\n- Status: done (2026-11-01)\n- Changed: made\n- Needed: verify\n- Depends on: none\n'; (($# == 0)) || printf -- '- Verdict: %s specs/qa/n.md\n' "$@"; } > "$RW/handoffs/archive-2026-11.md"; git -C "$RW" add handoffs; git -C "$RW" commit -qm "archive" -- handoffs; }
+rt_x zero >/dev/null; cb="$(rt_x base)"
+a="$(rt_ws_do handoff add --small --from owner --to chief-of-staff --changed x --needed y "Route it" 2>/dev/null)"; a="${a%% *}"; rt_st "$a" "done ($today) Routed on $cb."
+rt_arch; [[ "$(rt_unrev "$a")" == x ]] && rt_doc | grep -qF "$a" || fail "criterion 10, control: $(rt_unrev "$a"): $(rt_doc)"
+rt_ws_do handoff archive >/dev/null; grep -q "^### $a:" "$RW/HANDOFFS.md" || fail "criterion 10, control: archived"
+rt_arch "qa PASS 2026-11-01 $cb"; [[ "$(rt_unrev "$a")" == x ]] || fail "criterion 10: qa's PASS alone accounts for a commit security reviews"
+rt_arch "qa PASS 2026-11-01 $cb" "security PASS 2026-11-01 $cb" "security BLOCK 2026-11-02 $cb"; [[ "$(rt_unrev "$a")" == x ]] || fail "criterion 10: security's last verdict is a BLOCK"
+# A reverted commit counts only with its revert reviewed, and never accounts for its own revert.
+c3="$(rt_x three)"; git -C "$RW" revert --no-edit "$c3" >/dev/null; c4="$(git -C "$RW" rev-parse --short HEAD)"
+b="$(rt_ws_do handoff add --small --from owner --to chief-of-staff --changed x --needed y "Undone" 2>/dev/null)"; b="${b%% *}"; rt_st "$b" "done ($today) Made $c3, undone in $c4."
+[[ "$(rt_unrev "$b")" == x ]] || fail "Rule 4 (b), unreviewed: a revert no one passed"
+rt_arch "security PASS 2026-11-01 $c3"; [[ "$(rt_unrev "$b")" == x ]] || fail "Rule 4 (b), unreviewed: the commit passed, not its revert"
+rt_arch "security PASS 2026-11-01 $cb,$c4" "qa PASS 2026-11-01 $cb"
+[[ -z "$(rt_unrev "$a")" && -z "$(rt_unrev "$b")" ]] && ! rt_doc | grep -qE "$a|$b" || fail "criterion 10: $(rt_unrev "$a") $(rt_unrev "$b"): $(rt_doc)"
+rt_ws_do handoff archive >/dev/null; ! grep -qE "^### ($a|$b):" "$RW/HANDOFFS.md" || fail "criterion 10: still under Open"
+
+# Criterion 11: what handoff run counts as covered. rt_named <commits, as the status line says them> <commits
+# V's PASSes name>: a new W, done, and its review V.
+rt_named() { W="$(rt_work "Build")"; rt_st "$W" "done ($today) Built in app $1."; V="$(rt_rev "$W" "$2" "${wall[@]}")"; rt_run handoff run "$W"; }
+rt_unc() { rt_stop "$1" "$W names $2, which no passed review covers: the builder hands on with --depends-on $W; a commit this work did not make, such as a base it built on, comes off its status line"; }
+rt_base() { b="$(rt_work "A base" --small)"; cb="$(rt_cm "base $*")"; rt_st "$b" "done ($today) Built in app $cb."; rt_rev "$b" "$cb" "$@" >/dev/null; cw="$(rt_cm own)"; }
+rt_base "${wall[@]}"; rt_named "$cw on $cb" "$cw"; rt_ready "criterion 11, a base commit" "$W"
+rt_base design-lead; rt_named "$cw on $cb" "$cw"; rt_unc "criterion 11, passed by design-lead only" "$cb"
+rt_base qa; rt_named "$cw on $cb" "$cw"; rt_unc "criterion 11, passed by qa only" "$cb"
+# rt_pair: a new commit c3 and, after another one that moves its lines, c4, its exact revert (git revert).
+rt_pair() { c3="$(rt_cm "three $RANDOM$RANDOM")"; { echo top; cat "$RW/app/a.txt"; } > "$T/rt-a.txt"; cp "$T/rt-a.txt" "$RW/app/a.txt"; git -C "$RW/app" commit -qam top
+  git -C "$RW/app" revert --no-edit "$c3" >/dev/null || fail "test setup: git revert"; c4="$(git -C "$RW/app" rev-parse --short HEAD)"; }
+cw="$(rt_cm own)"; rt_pair; rt_named "$cw, $c3, undone in $c4" "$cw,$c4"; rt_ready "criterion 11, a revert" "$W"
+rt_pair; rt_named "$cw, $c3, undone in $c4" "$cw"; rt_unc "criterion 11, a revert not reviewed" "$c3, $c4"
+rt_pair; rt_named "$cw, $c3, undone in $c4" "$cw,$c3"; rt_unc "Rule 4 (b): a commit passed, not its revert" "$c4"
+rt_pair; x="$(rt_work "The other line" --small)"; rt_st "$x" "done ($today) Undone in app $c4."; rt_rev "$x" "$c4" "${wall[@]}" >/dev/null
+rt_named "$cw, $c3" "$cw"; rt_unc "criterion 11, the revert on another line" "$c3"
+# Not exact: only the whitespace differs, or a binary file's contents.
+printf 'a b\n' > "$RW/app/w.txt"; printf 'a\0b' > "$RW/app/b.bin"; git -C "$RW/app" add w.txt b.bin; git -C "$RW/app" commit -qm files
+printf 'c d\n' > "$RW/app/w.txt"; git -C "$RW/app" commit -qam c5; c5="$(git -C "$RW/app" rev-parse --short HEAD)"; printf 'a  b\n' > "$RW/app/w.txt"; git -C "$RW/app" commit -qam c6; x="$(git -C "$RW/app" rev-parse --short HEAD)"
+rt_named "$cw, $c5, undone in $x" "$cw,$x"; rt_unc "Rule 4 (b): a revert with other whitespace" "$c5"
+printf 'a\0c' > "$RW/app/b.bin"; git -C "$RW/app" commit -qam c7; c5="$(git -C "$RW/app" rev-parse --short HEAD)"; printf 'a\0d' > "$RW/app/b.bin"; git -C "$RW/app" commit -qam c8; x="$(git -C "$RW/app" rev-parse --short HEAD)"
+rt_named "$cw, $c5, undone in $x" "$cw,$x"; rt_unc "Rule 4 (b): a binary file with other contents" "$c5"
+
+# Criterion 12: only the fix round's prompt says to run only the checks the fix touches.
+W="$(rt_work "Fix it")"; echo 1 > "$FS/block-code-reviewer"; echo CHANGES > "$FS/word"; : > "$FS/prompts"; rt_run handoff run "$W"; rt_ready "criterion 12" "$W"
+x="Run only the checks your fix touches, as the repo's AGENTS.md says to run one part, and attach those logs; the full checks run once, on the last commit before a push."
+[[ "$(grep -cF "$x" "$FS/prompts")" == 1 ]] && grep -F "$x" "$FS/prompts" | grep -q "has a BLOCK or CHANGES from code-reviewer" && grep -q "^Pick up handoff $W" "$FS/prompts" || fail "criterion 12: $(cat "$FS/prompts")"
+wsrm "$RW"
+
+# Criterion 14: the docs and the changelog say so.
+x="$(awk '/^## / { on = /^## 0\.8\.7 / } on' "$KIT/CHANGELOG.md")"
+for t in "passed over" "plan review" "no longer ready to build" "exact revert" "checks the fix touches"; do
+  grep -qF "$t" <<<"$x" || fail "criterion 14: CHANGELOG 0.8.7 lacks: $t"
+  grep -qF "$t" "$KIT/docs/commands.md" || fail "criterion 14: docs/commands.md lacks: $t"
+done
+  return 0   # a last "check && fail" line must not end the run
 }
 
 # The section list for test/shards.js: "<name><tab><needs>" per line.

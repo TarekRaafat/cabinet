@@ -118,13 +118,43 @@ const reviewsOf = (rd, id) => Object.keys(rd).filter((k) => k != id && !rd[k].sm
 const statusWords = (rest) => [...new Set([...(rest || "").matchAll(/(?<![0-9A-Za-z-])[0-9a-f]{7,40}(?![0-9A-Za-z-])/g)].map((m) => m[0]))];
 // covers(have, want): every commit in want is one in have, short and long hashes matching (readiness, build-commits).
 const covers = (have, want) => want.every((w) => have.some((h) => w.startsWith(h) || h.startsWith(w)));
+// passedBy(rd, roles, c): every one of the roles has passed commit c somewhere: its last verdict on some entry
+// of readiness's output rd (HANDOFFS.md or an archive) is a PASS naming c. False for no roles at all.
+const passedBy = (rd, roles, c) => roles.length > 0 && roles.every((r) => Object.values(rd).some((o) => {
+  const v = o.verdicts.filter((x) => x.role === r).pop();
+  return !!v && v.verdict === "PASS" && covers(v.commits, [c]);
+}));
+// revertsOf(dirs, c, line): the commits among line (the words of one status line) that undo c exactly: in the
+// same folder of dirs, made after c, and their patch reversed is c's. As git patch-id compares two patches, line
+// numbers and index lines are left out; unlike it, whitespace and the contents of binary files count. (@{2}, as in
+// readiness: two @ together are a placeholder of setup.)
+function revertsOf(dirs, c, line) {
+  const git = (d, ...a) => { const r = spawnSync("git", ["-C", d, ...a], { encoding: "latin1", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] }); return r.status === 0 ? r.stdout : ""; };
+  const patch = (d, id, ...o) => git(d, "diff-tree", "-p", "--root", "--no-commit-id", "--binary", "--full-index", "--no-prefix", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", ...o, id)
+    .split("\n").filter((l) => !l.startsWith("index ")).map((l) => (/^@{2} /.test(l) ? "@" : l)).join("\n");
+  for (const d of dirs) {
+    const commit = (w) => { const id = git(d, "rev-parse", "--verify", "--quiet", w + "^{commit}").trim(); return id.startsWith(w) ? id : ""; };
+    const id = commit(c);
+    if (!id) continue;
+    let p = null;
+    const out = line.filter((w) => {
+      const r = commit(w);
+      if (!r || r === id || spawnSync("git", ["-C", d, "merge-base", "--is-ancestor", id, r], { stdio: "ignore" }).status !== 0) return false;
+      if (p === null) p = patch(d, id);
+      return p !== "" && p === patch(d, r, "-R");
+    });
+    if (out.length) return out;
+  }
+  return [];
+}
 // build-commits <ID> <HANDOFFS.md> [<archive>...]: what handoff run and spec run check before ready to push,
 // with readiness's JSON on stdin and REPODIRS (each product repo's main folder) in the environment:
 // {"named": [...], "uncovered": [...]}. named: each word on the entry's status line of 7 to 40 characters,
 // all 0-9a-f and not joined to a letter, digit or - (so an ID's or a date's digits are never one), that git
 // finds as a commit in a product repo, as written: git rev-parse resolves it to an object ID that starts
 // with the word, so a branch or tag named in hex (deadbeef, 2026111) is no commit; uncovered: the named ones
-// no ready open review of it covers. Each word goes to git as one argument, never through a shell. With WSDIR
+// no ready open review of it covers, that not every reviewer its review entries need passed on some entry
+// (passedBy), and that no commit named beside them, itself covered either way, reverts (revertsOf). Each word goes to git as one argument, never through a shell. With WSDIR
 // set (work for a role that is not a builder, the workspace first in REPODIRS), also workspace: the named
 // commits that are the workspace's, by commit_files' rule in lib.sh: a commit belongs to the first folder with
 // a local branch that contains it, else to the first that has it.
@@ -144,7 +174,9 @@ function buildCommits(id, ...files) {
     if (ws && (has.find((d) => sh(d, "for-each-ref", "--count=1", "--contains", w, "refs/heads").stdout) || has[0]) === ws) inWs.push(w);
   }
   const have = reviewsOf(rd, id).filter((k) => !statusClosed(rd[k].status_now) && rd[k].ready === true).flatMap((k) => rd[k].verdicts.flatMap((v) => v.commits));
-  const o = { named, uncovered: named.filter((c) => !covers(have, [c])) };
+  const needs = [...new Set(reviewsOf(rd, id).flatMap((k) => rd[k].needs))];
+  const reviewed = (c) => covers(have, [c]) || passedBy(rd, needs, c);
+  const o = { named, uncovered: named.filter((c) => !reviewed(c) && !revertsOf(dirs, c, named).some(reviewed)) };
   if (ws) o.workspace = inWs;
   process.stdout.write(JSON.stringify(o) + "\n");
 }
@@ -404,7 +436,7 @@ function readiness(spend, ...files) {
     const ml = e.lines.find((l) => l.startsWith("- Model: ")), mt = ml === undefined ? null : ml.slice(9).replace(/\s+$/, "");
     const mw = mt === null ? null : mt.split(" ")[0], mr = mt === null ? null : mt.slice(mw.length).trim().replace(/^\((.*)\)$/, "$1");
     out[e.id] = {
-      addressees: names(to), done_areas: doneAreas, builder: bs.length === 1 ? bs[0] : null, session_branch: sessionBranch, areas, archived: e.archived, depends_on: field(e, "- Depends on:"), status_now: statusOf(e.lines).word,
+      addressees: names(to), done_areas: doneAreas, done_words: sw, builder: bs.length === 1 ? bs[0] : null, session_branch: sessionBranch, areas, archived: e.archived, depends_on: field(e, "- Depends on:"), status_now: statusOf(e.lines).word,
       small: e.lines.some((l) => l.trim() === "- Size: small"), spec: field(e, "- Spec:"),
       cost_usd: e.id in cost ? Math.round(cost[e.id] * 1e6) / 1e6 : null, verdicts: vs, blocks, needs, missing, blocking, stale,
       ready, unread_verdicts: unread, model_word: mw, model_reason: mr,
@@ -413,13 +445,21 @@ function readiness(spend, ...files) {
   // unreviewed: for work in the shape handoff run takes for a role that is not a builder (one addressee on
   // the team, not the owner, filed --small or --spec, not itself a review), done, with no entry at all that
   // reviews it: the areas its status line's commits change; else []. Builder work is left out (run stops it).
+  // A commit every reviewer of the areas it changes passed on some entry (passedBy), or one that such a commit
+  // named beside it reverts (revertsOf), is not counted.
   for (const [id, o] of Object.entries(out)) {
     const deps = o.depends_on.match(/H-\d{8}-\d+/g) || [];
     const shaped = !o.archived && o.status_now === "done" && o.builder === null && o.addressees.length === 1 && team.has(o.addressees[0])
       && !ownerIn(o.addressees[0]) && (o.small || o.spec !== "") && !deps.some((d) => d in out && reviewsOf(out, d).includes(id));
-    o.unreviewed = shaped && !reviewsOf(out, id).length ? o.done_areas : [];
-    delete o.done_areas;
+    o.unreviewed = shaped && o.done_areas.length && !reviewsOf(out, id).length ? o.done_areas : [];
+    if (o.unreviewed.length) {
+      const areasOf = (c) => o.done_areas.filter((a) => touch.some(([t, x]) => x === a && covers([c], [t])));
+      const reviewed = (c) => passedBy(out, [...new Set(areasOf(c).flatMap((a) => areaReviewers[a]))], c);
+      const left = o.done_words.filter((c) => areasOf(c).length && !reviewed(c) && !revertsOf([env("WSDIR"), ...repoDirs], c, o.done_words).some(reviewed));
+      o.unreviewed = o.done_areas.filter((a) => left.some((c) => areasOf(c).includes(a)));
+    }
   }
+  for (const o of Object.values(out)) { delete o.done_areas; delete o.done_words; }
   process.stdout.write(JSON.stringify(out) + "\n");
 }
 
@@ -582,7 +622,7 @@ function specTools(ws) {
     for (const r of Object.keys(n)) { const t = tagIn(r, n[r]); if (!t) return null; out[r] = t; }
     return out;
   };
-  return { parse, fingerprint, planState, problems, released, named, dirs, git, tagsHolding, tagIn, repos };
+  return { parse, fingerprint, planState, problems, released, named, dirs, git, commitIn, tagsHolding, tagIn, repos };
 }
 // releasedIn(row): a spec check row's released repos and tags, "app v1.0.0, api v2.0.0", in the order of its repos.
 const releasedIn = (s) => s.repos.filter((r, i, a) => a.indexOf(r) === i && Object.prototype.hasOwnProperty.call(s.released, r)).map((r) => r + " " + s.released[r]).join(", ");
@@ -596,6 +636,16 @@ function specCheck(ws, ...specs) {
     return Object.assign({ spec: f, status, problems: p }, t.planState(text), { released: t.released(t.parse(text)[0], f) });
   });
   process.stdout.write(JSON.stringify(out) + "\n");
+}
+
+// spec-tag <workspace> <commit>...: "<repo> <tag>", the first repo in repos.tsv with a version tag that holds
+// every one of the commits, and the earliest such tag; nothing when none has one (spec run's work entries).
+function specTag(ws, ...commits) {
+  const t = specTools(ws);
+  for (const [r, dir] of t.dirs) {
+    const ids = commits.map((c) => t.commitIn(dir, c)), tag = ids.every(Boolean) && t.tagIn(r, ids);
+    if (tag) { process.stdout.write(r + " " + tag + "\n"); return; }
+  }
 }
 
 // spec-released <workspace> <repo> <commit> <spec>...: the building specs a release of <repo> at <commit>
@@ -2778,7 +2828,7 @@ const COMMANDS = {
   "kit-map": kitMap,
   "rules-missing": rulesMissingCmd, "rules-add": rulesAdd, "toml-top": tomlTop, "verdict-origin": verdictOrigin,
   "hard-write": hardWrite, "handoff-entry": handoffEntry, "handoff-archive": handoffArchive, "handoff-rows": handoffRows, "build-commits": buildCommits, "owner-case": (to) => process.stdout.write(ownerCase(to || "") + "\n"), readiness,
-  "spec-check": specCheck, "spec-released": specReleased, "spec-record": specRecord, manual,
+  "spec-check": specCheck, "spec-released": specReleased, "spec-tag": specTag, "spec-record": specRecord, manual,
   sub, "sub-all": subAll, has, drop, "drop-text": dropText, "drop-line": dropLine, before, after, "replace-line": replaceLine,
   "after-last": afterLast, "credit-line": creditLine, "fill-template": fillTemplate, slug, "inside-file": insideFile, runs, watchdog, "run-limited": runLimited, "secret-scan": secretScan, json,
   closest, "changelog-render": changelogRender, "push-check": pushCheck, "model-check": modelCheck,

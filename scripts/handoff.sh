@@ -55,7 +55,8 @@
 #       builder (the one addressee that builds, else null), addressees (the names on To:, lower case),
 #       areas (the critical areas its verdicts' commits, its spec or, once done, its status line's commits
 #       change), unreviewed (for done work run takes for a role that is not a builder with no review entry,
-#       the areas its status line's commits change; else []) and unread_verdicts (PASS, BLOCK or CHANGES written outside a "- Verdict:" line, not read;
+#       the areas its status line's commits change, but for a commit every reviewer those areas name has passed on
+#       some entry, or one that such a commit beside it exactly reverts; else []) and unread_verdicts (PASS, BLOCK or CHANGES written outside a "- Verdict:" line, not read;
 #       the title and the sender's lines (From, Changed, Needed, Depends on, Way back, Evidence, Spec, Size) are not read, so a line asking for a verdict is not one).
 #       --ready: only the entries ready for the owner to push.
 #   bin/handoff.sh run <ID> [--retries <n>] [--dry-run]
@@ -67,7 +68,9 @@
 #       stale verifies and records (one asked again is told its last verdict's commits and the ones
 #       since, in each repo, or to read the whole change when that cannot be told:
 #       .cabinet/rules/reviews.md, "A re-review"); after a BLOCK the builder fixes it and the
-#       blocking reviewers check again, up to --retries rounds (default 2), and once one reviewer's
+#       blocking reviewers check again, up to --retries rounds (default 2). A builder that names no commit
+#       because the plan of its spec needs a review gets it: architect reviews the plan, then the builder
+#       goes on. Once one reviewer's
 #       BLOCK or CHANGES on the work, counted over every run (blocks in list --json), pass --retries,
 #       it stops for the owner before another round. It decides nothing: it reads the state
 #       (handoff list --json) and stops when an agent fails, leaves no trace, or the work is ready:
@@ -862,16 +865,45 @@ again() {
 # build: the builder's step. After it, a build whose status line still names no commit stops (Rule 4),
 # unless the builder sent it back, which the next step says.
 # For a role that is not a builder the step is "<role>: works on <ID>", its prompt the same in its role's terms.
+# A builder that stopped for a review of the spec's plan gets it (plan_step), then its step again.
 build() {
+  while :; do
+    build_step
+    rd="$(readiness)"
+    [[ "$(json -r --arg i "$id" '$[$i].status_now' <<<"$rd")" != rejected && "$(build_commits "$id" ${worker:+workspace} <<<"$rd" | json '$.named.length')" == 0 ]] || return 0
+    plan_step || stop "$builder ran but $id's status line names no commit: the builder sets it to done naming each commit it made"
+    step=$((step + 1)); ((step <= 30)) || stop "more steps than any piece of work takes; the owner looks at it"
+  done
+}
+# plan_step: when the work is a spec's and check says its plan needs an architect review it has not passed,
+# architect reviews it, as in spec run: back only on a PASS. Returns 1 when there is no such review to do.
+plan_step() {
+  local s c p o
+  s="$(json -r --arg i "$id" '$[$i].spec' <<<"$rd")"
+  [[ -n "$s" ]] || return 1
+  # check exits 1 on a problem (a building spec whose plan changed is one): its JSON is what counts here.
+  c="$("$WS/bin/spec.sh" check "$s" --json 2>/dev/null)" || true
+  [[ -n "$c" && "$(json '$[0].plan_review_needed && $[0].plan_review != "PASS"' <<<"$c")" == true ]] || return 1
+  p="$(json -r '$[0].missing_plans[0] ?? ""' <<<"$c")"
+  if [[ -n "$p" ]]; then o="$(owner_of "$p")"; stop "${o:-$builder} wrote no plan for $p in $s"; fi
+  if [[ "$(json -r '$[0].plan_review' <<<"$c")" != BLOCK ]]; then
+    step=$((step + 1)); ((step <= 30)) || stop "more steps than any piece of work takes; the owner looks at it"
+    agent architect "reviews the plan in $s" "Review the plan in $s as your role says, then record bin/spec.sh record $s --role architect PASS|BLOCK --note specs/adr/<note>.md."
+    c="$("$WS/bin/spec.sh" check "$s" --json 2>/dev/null)" || true
+  fi
+  case "$(json -r '$[0].plan_review' <<<"$c")" in
+    PASS) return 0 ;;
+    BLOCK) stop "architect blocked the plan in $s: the builders revise it (its note says why), then run again" ;;
+    *) stop "architect recorded no review of the plan in $s" ;;
+  esac
+}
+build_step() {
   if [[ -n "$worker" ]]; then
     agent "$builder" "works on $id" "Pick up handoff $id, addressed to you (bin/handoff.sh list $builder), and do it as your role says. When it is done and committed, hand it on for review with bin/handoff.sh add --from $builder --to <every reviewer a critical area in AGENTS.md, or AGENTS.md itself, names for it> --depends-on $id, with its evidence, when any is named; then set $id to done, naming on its status line each commit you made, and no commit the work did not make, such as a base it built on. If it is not ready to do, set $id to rejected with what is missing instead."
   else
     agent "$builder" "builds $id" "Pick up handoff $id, addressed to you (bin/handoff.sh list $builder), and build it as .cabinet/rules/builders.md says. When its checks pass and it is committed, hand it on for review with bin/handoff.sh add --from $builder --to <every reviewer its subject needs> --depends-on $id, with its evidence, then set $id to done, naming on its status line each commit you made, and no commit the work did not make, such as a base it built on. If it is not ready to build, set $id to rejected with what is missing instead."
   fi
   built=1
-  rd="$(readiness)"
-  [[ "$(json -r --arg i "$id" '$[$i].status_now' <<<"$rd")" == rejected || "$(build_commits "$id" ${worker:+workspace} <<<"$rd" | json '$.named.length')" != 0 ]] \
-    || stop "$builder ran but $id's status line names no commit: the builder sets it to done naming each commit it made"
 }
 while :; do
   step=$((step + 1)); ((step <= 30)) || stop "more steps than any piece of work takes; the owner looks at it"
@@ -939,7 +971,7 @@ while :; do
     x="$(json -r --argjson n "$retries" '$.blocking.filter((b) => ($.blocks[b] ?? 0) > $n).map((b) => b + " has blocked it " + $.blocks[b] + " times").join(", ")' <<<"$r")"
     [[ -z "$x" ]] || stop "$x on $v, more than --retries allows ($retries): the owner decides (fix it another way, change the work, override the BLOCK, or drop it)"
     ag="$(for x in $(json -r --each '$.blocking' <<<"$r"); do again "$x"; done | sed '1!s/^/; /' | tr -d '\n')"
-    agent "$builder" "fixes what $(json -r '$.blocking.join(", ")' <<<"$r") blocked, round $rounds${ag:+ ($ag)}" "Handoff $v, your work for $id, has a BLOCK or CHANGES from $(json -r '$.blocking.join(", ")' <<<"$r"): their notes (the Verdict lines on $v) say what to fix. Fix it in your repo with a test, commit, and attach new evidence to $v (bin/handoff.sh attach $v <file or URL> --from $builder) when what people see changed. The reviewers check again after you."
+    agent "$builder" "fixes what $(json -r '$.blocking.join(", ")' <<<"$r") blocked, round $rounds${ag:+ ($ag)}" "Handoff $v, your work for $id, has a BLOCK or CHANGES from $(json -r '$.blocking.join(", ")' <<<"$r"): their notes (the Verdict lines on $v) say what to fix. Fix it in your repo with a test, commit, and attach new evidence to $v (bin/handoff.sh attach $v <file or URL> --from $builder) when what people see changed. Run only the checks your fix touches, as the repo's AGENTS.md says to run one part, and attach those logs; the full checks run once, on the last commit before a push. The reviewers check again after you."
     fixed=1; continue
   fi
   todo="$(json -r --each '[...new Set([...$.blocking, ...$.stale, ...$.missing])].sort()' <<<"$r")"
