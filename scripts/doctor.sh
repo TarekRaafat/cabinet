@@ -61,9 +61,15 @@ before=$problems
 while IFS= read -r m; do [[ "$m" == *"skipped the local-only file"* ]] && bad repos.local-path "$m: list it as a path inside the repo"; done < <(repos 2>&1 >/dev/null)
 while IFS=$'\t' read -r name url files link path; do
   repo="$(repo_dir "$path")"
-  nogit=0 rc=0; no_git "$repo" "$url" || rc=$?
-  if ((rc == 0)); then nogit=1; ok repos.present "$name: a folder without git at $repo"
-  elif ((rc == 2)); then bad repos.present "$name: a folder without git outside the projects folder, not used (move it inside, or give it a .git)"; continue
+  # A refused row (row_refused in lib.sh) is not looked into. Backups leave it out and delete no old archive.
+  if why="$(row_refused "$name" "$path" "$url" "$files")"; then
+    if [[ -z "$CABINET_BACKUP_DIR" ]]; then bad repos.present "$name: $why, not used"
+    elif [[ -d "$repo" ]]; then bad repos.present "$name: $why, not used; backups leave it out, and no old backup is deleted until this is fixed"
+    else bad repos.present "$name: $why, not used; no old backup is deleted until this is fixed"; fi
+    continue
+  fi
+  nogit=0
+  if no_git "$repo" "$url"; then nogit=1; ok repos.present "$name: a folder without git at $repo"
   elif [[ ! -e "$repo/.git" ]]; then bad repos.present "$name: no repo at $repo (run bin/bootstrap.sh)"; continue
   fi
   if [[ "${files:--}" != "-" ]]; then

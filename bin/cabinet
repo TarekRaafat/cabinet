@@ -654,7 +654,9 @@ setup() {
     new) [[ -n "$dir" ]] || bad_usage "usage: cabinet new <dir> [options] (see: cabinet help)"; ws="$(abspath "$dir")" ;;
     around) ws="$dir" ;;
     inside) ws="$host/cabinet"; visibility="${visibility:-private}" ;;
-    beside) ws="$(abspath "${wsflag:-$(dirname "$host")/$hostname-hq}")" ;;
+    beside) ws="$(abspath "${wsflag:-$(dirname "$host")/$hostname-hq}")"
+      # Elsewhere, the project's row would be refused from the start (row_refused in scripts/lib.sh).
+      [[ "$(dirname "$ws")" == "$(dirname "$host")" ]] || die "a beside workspace goes next to its project: choose a folder in $(dirname "$host")" ;;
     *) die "inside or beside, not '$layout'" ;;
   esac
 
@@ -697,8 +699,7 @@ setup() {
     url="$(git -C "$host" remote get-url origin 2>/dev/null || true)"; url_ok "$url" || url="${pkg_url:--}"
     hrn="$hostname"; name_ok "$hrn" || hrn="$(slugify "$hostname")"
     if [[ "$layout" == inside ]]; then rows+=("$hrn"$'\t'"$url"$'\t-\tno\t..')
-    elif [[ "$(dirname "$ws")" == "$(dirname "$host")" ]]; then rows+=("$hrn"$'\t'"$url"$'\t-\tno\t'"../$hostname")
-    else rows+=("$hrn"$'\t'"$url"$'\t-\tno\t'"$host"); fi
+    else rows+=("$hrn"$'\t'"$url"$'\t-\tno\t'"../$hostname"); fi
   elif [[ "$layout" == around ]]; then
     for d in "$ws"/*/; do
       [[ -e "$d/.git" ]] || continue
@@ -1508,6 +1509,11 @@ cmd_config() {
     if [[ "$hard" != off ]] && ! has "$hard" "$rn/.github/workflows/"; then
       hard="${hard:+$hard }$rn/.github/workflows/"; wf=", $rn/.github/workflows/ listed as hard to undo"
     fi
+    # Its folder, asked of the workspace's own scripts as push-check asks no_git: a row that would be refused
+    # is never written. A kit from before row_refused does not check it.
+    local why
+    if why="$(bash -c 'source "$1/bin/lib.sh" 2>/dev/null && declare -F row_refused >/dev/null || exit 1
+      row_refused "$2" "$2" "$3" -' _ "$ws" "$rn" "$r")"; then echo "$rn: $why, not used" >&2; exit 1; fi
     newrows+=("$rn"$'\t'"$r"$'\t-\tyes'); changes+=("add repo: $rn ($r)$wf")
   done
   # A runner command given here is approved on this machine, even one cabinet.env already holds (a teammate's).

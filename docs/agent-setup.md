@@ -106,7 +106,7 @@ An existing project, from its top folder. Choose the layout with the person ([la
 |---|---|---|
 | Inside, private (the default) | `--inside --private` | One person's team. A `cabinet/` folder with its own git; no tracked file of the project changes. |
 | Inside, shared | `--inside --shared` | The team is part of the project for everyone who clones it. Nothing is committed; the person reviews and commits. |
-| Beside | `--beside [--workspace <folder>]` | A separate folder next to the project (default `<project>-hq`). |
+| Beside | `--beside [--workspace <folder>]` | A separate folder next to the project (default `<project>-hq`). It must sit next to its project: any other `--workspace` folder is refused. |
 | Around | (run in a folder that is not a repo) | A folder holding several repos becomes the workspace. |
 
 ```sh

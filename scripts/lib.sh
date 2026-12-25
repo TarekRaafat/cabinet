@@ -493,39 +493,59 @@ sessions_of() {
     END { flush() }'
 }
 
-# The absolute, symlink-free form of a path that may not exist yet.
+# The absolute, symlink-free form of a path that may not exist yet, walked part by part as the system does:
+# a link to a folder is followed before the next part is read, so link/.. is the folder above the link's
+# target, and a .. after a missing part takes that part off. Parts are cut with %%, never read, so a name
+# holding a newline stays whole; a folder that cannot be entered keeps its name as written.
 abspath() {
-  local p="$1" tail=""
+  local p="$1" a="" part t
   case "$p" in "~") p="$HOME" ;; "~/"*) p="$HOME/${p#"~/"}" ;; /*) ;; *) p="$PWD/$p" ;; esac
-  while [[ ! -d "$p" ]]; do tail="/${p##*/}$tail"; p="$(dirname "$p")"; done
-  printf '%s%s' "$(cd "$p" && pwd -P)" "$tail"
+  while [[ -n "$p" ]]; do
+    part="${p%%/*}"
+    [[ "$p" == */* ]] && p="${p#*/}" || p=""
+    case "$part" in
+      ""|.) ;;
+      ..) a="${a%/*}" ;;
+      *) a="$a/$part"
+        if [[ -L "$a" && -d "$a" ]]; then t="$(cd -P "$a" 2>/dev/null && pwd -P)" && a="${t%/}"; fi ;;
+    esac
+  done
+  printf '%s' "${a:-/}"
 }
 # within <path> <folder>: true when path is the folder or inside it.
 within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" || "$a" == "$b"/* ]]; }
 
-# projects_dir: the owner's projects folder, resolved (Decision 3 A, docs/layouts.md "Folders without git"):
-# the workspace in the around and new layouts, the project around it in inside, and in beside the folder of the
-# first row repos prints (the project cabinet init --beside lists first), only while it holds a .git. Nothing
-# when that is /, the home folder or a folder holding it, so no folder is inside. Worked out on every call,
-# never cached: in beside, bootstrap clones the first row and then asks for the rows after it.
-projects_dir() {
-  local p="" h name url files link path
+# projects_root: the owner's projects folder, resolved (docs/layouts.md "Where a repo may live"): the workspace
+# in the around and new layouts, the project around it in inside, and in beside the folder of the first row
+# repos prints (the project cabinet init --beside lists first), cloned or not, only while it sits directly in
+# the folder that holds the workspace, since a commit can change that row; otherwise nothing. Worked out on
+# every call, never cached: a repo bootstrap has just cloned can bring a link that a later row goes through.
+projects_root() {
+  local p w name url files link path=""
+  w="$(abspath "$WS")"
   case "$CABINET_LAYOUT" in
-    inside) p="$HOST" ;;
+    inside) printf '%s' "$HOST" ;;
     beside) IFS=$'\t' read -r name url files link path < <(repos 2>/dev/null) || true
-      [[ -n "${path:-}" && -e "$(repo_dir "$path")/.git" ]] && p="$(abspath "$(repo_dir "$path")")" ;;
-    *) p="$(abspath "$WS")" ;;
+      [[ -n "$path" ]] || return 0
+      p="$(abspath "$(repo_dir "$path")")"
+      [[ "$p" == / || "${p%/*}" != "${w%/*}" ]] || printf '%s' "$p" ;;
+    *) printf '%s' "$w" ;;
   esac
-  h="$(abspath "$HOME")"
+}
+# projects_dir: projects_root as a folder without git needs it (no_git, the only caller): in beside only while
+# it holds a .git, and nothing when it is /, the home folder or a folder holding it, so no folder is inside.
+projects_dir() {
+  local p h
+  p="$(projects_root)" h="$(abspath "$HOME")"
+  [[ "$CABINET_LAYOUT" != beside || -e "$p/.git" ]] || return 0
   [[ -z "$p" || "$p" == / || "$h" == "$p" || "$h" == "$p"/* ]] || printf '%s' "$p"
 }
 # no_git <folder> <clone URL>: 0 for a project folder without git: the folder is there with no .git, and
 # holds anything at all, or its URL is -, or its URL is a local path to the folder itself, both resolved
 # (cabinet repo add <path> writes that; a folder never clones into itself); and it is strictly inside the
 # projects folder (projects_dir) and neither is nor holds the home folder or the workspace, all compared
-# resolved. 2 for a folder of that shape that is not, which gets nothing (Rule 2: bootstrap, the doctor,
-# snapshot and backup say so); 1 for anything else, a missing folder or one with a .git (no commits
-# included). Under set -e, a caller that reads 2 asks it as no_git ... || rc=$?. The one test bootstrap,
+# resolved. 2 for a folder of that shape that is not, which gets nothing (row_refused, below); 1 for anything
+# else, a missing folder or one with a .git (no commits included). Under set -e, a caller that reads 2 asks it as no_git ... || rc=$?. The one test bootstrap,
 # the doctor, repo, session, push-check, backup and handoff record ask (docs/layouts.md, "Folders without git").
 no_git() {
   local d="$1" u="$2" a p h w
@@ -536,6 +556,33 @@ no_git() {
   fi
   a="$(abspath "$d")" p="$(projects_dir)" h="$(abspath "$HOME")" w="$(abspath "$WS")"
   [[ -n "$p" && "$a" == "$p"/* && "$h" != "$a" && "$h" != "$a"/* && "$w" != "$a" && "$w" != "$a"/* ]] || return 2
+}
+
+# git_part <path>: true when a part of the path is .git, in any case (macOS folders usually ignore case).
+git_part() { [[ "/$1/" == */.[gG][iI][tT]/* ]]; }
+# row_refused <name> <path column> <clone URL> <local-only files>: prints why a row of repos.tsv is not used
+# and returns 0; prints nothing and returns 1 for a row that is. A teammate's commit can change repos.tsv or
+# bring a symlink, so a row's folder is used only when it is the projects folder (projects_root) or inside it,
+# or, in beside, strictly inside the workspace, compared resolved, whether or not it exists yet; it is not a
+# symlink itself; and neither its path, its name (a part of local/<name>/) nor a local-only file has a .git
+# part. Every command that writes to, copies from or archives a row's folder asks this just before it does:
+# bootstrap, repo snapshot, session start, backup, the doctor and config --repo. Readers do not (handoff list,
+# push-check, the push gate), so a refused row stays guarded. docs/layouts.md, "Where a repo may live".
+row_refused() {
+  local name="$1" path="$2" url="$3" files="$4" d a r w rc=0 in=0
+  d="$(repo_dir "$path")" a="$(abspath "$(repo_dir "$path")")"
+  if git_part "$name" || git_part "$path" || git_part "$a"; then echo "a .git part in its path"; return 0; fi
+  # -L on app/ or app/. looks through the link, so those endings come off first.
+  while [[ "$d" == */ || "$d" == */. ]]; do d="${d%.}"; d="${d%/}"; done
+  if [[ -n "$d" && -L "$d" ]]; then echo "a symlinked folder (list the real folder)"; return 0; fi
+  r="$(projects_root)" w="$(abspath "$WS")"
+  [[ -n "$r" && ( "$a" == "$r" || "$a" == "${r%/}"/* ) ]] && in=1
+  [[ "$CABINET_LAYOUT" == beside && "$a" == "${w%/}"/* ]] && in=1
+  no_git "$d" "$url" || rc=$?
+  if ((in == 0 || rc == 2)); then echo "outside the projects folder (move it inside)"; return 0; fi
+  # The files are plain paths split by spaces (repos), so one test over all their parts is enough.
+  if git_part "${files// //}"; then echo "a .git part in a local-only file"; return 0; fi
+  return 1
 }
 
 # The folders the workspace holds data in: itself, its repos, and the project around it.

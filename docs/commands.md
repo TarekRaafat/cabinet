@@ -87,7 +87,7 @@ Adds Cabinet to an existing folder (default: the current one). It takes every op
 | `--private` | With `--inside` (the default): `cabinet/` has its own git; the project's git ignores it and no tracked project file changes. |
 | `--shared` | With `--inside`: `cabinet/` is part of the project's repo. Nothing is committed in the project; you review and commit. |
 | `--beside` | In a project repo: the workspace is a folder next to it (default `<project>-hq`). |
-| `--workspace <folder>` | With `--beside`: where that folder goes. |
+| `--workspace <folder>` | With `--beside`: where that folder goes. The workspace must sit next to its project: a folder elsewhere is refused with `a beside workspace goes next to its project: choose a folder in <the project's parent folder>` (exit 1, nothing written). |
 
 What it does depends on where it runs (see [layouts](layouts.md)):
 
@@ -287,7 +287,7 @@ cabinet repo list [--json]
 cabinet repo snapshot
 ```
 
-**`add`** adds a product repo: a row in `repos.tsv` and in the team table of `AGENTS.md`, and `<repo>/.github/workflows/` under "Hard to undo" (once, and not when that list is off: a workflow can publish on your next push), through `cabinet config --repo`, with the same checks as setup. Like `config`, it commits the change (`cabinet config: add repo`) in a workspace with its own git that had no uncommitted changes. `cabinet bootstrap` then clones it and gives it a builder; `--apply` runs bootstrap right away.
+**`add`** adds a product repo: a row in `repos.tsv` and in the team table of `AGENTS.md`, and `<repo>/.github/workflows/` under "Hard to undo" (once, and not when that list is off: a workflow can publish on your next push), through `cabinet config --repo`, with the same checks as setup. Like `config`, it commits the change (`cabinet config: add repo`) in a workspace with its own git that had no uncommitted changes. `cabinet bootstrap` then clones it and gives it a builder; `--apply` runs bootstrap right away. A repo whose folder in the workspace could not be used ([where a repo may live](layouts.md#where-a-repo-may-live)), such as a symlink, is refused with `<name>: <reason>, not used` (exit 1, `repos.tsv` left as it was).
 
 **`remove`** takes a repo out of the workspace: its row in `repos.tsv` and in the team table, and the `<repo>/.github/workflows/` line `add` wrote under "Hard to undo". Its folder, its history and `local/<name>/` are left as they are. `bin/doctor.sh` then notes any open handoff still addressed to it.
 
@@ -295,7 +295,9 @@ cabinet repo snapshot
 
 **`snapshot`** copies each repo's local-only files and `.git/info/exclude` entries into `local/<repo>/`, so they can be reviewed and committed in the workspace. The backup runs it first.
 
-Exit 0; 1 for a repo that is not in `repos.tsv`, or a URL setup refuses; 2 for wrong usage.
+A row that is not used ([where a repo may live](layouts.md#where-a-repo-may-live)) gets a line, `<name>: <reason>, not used`, and nothing is copied for it.
+
+Exit 0; 1 for a repo that is not in `repos.tsv`, a URL setup refuses, or a repo whose folder could not be used; 2 for wrong usage.
 
 ## cabinet session
 
@@ -443,7 +445,7 @@ The effort reaches the tool through its own option, as its own argument, for the
 cabinet move <new-path> [--dry-run]
 ```
 
-Moves a workspace folder and updates what remembers its path: Claude Code's memory and trusted folders, Codex's trusted folders, the schedules, and each [session](#cabinet-session) (it runs `git worktree repair` with the sessions' new folders; with a git older than 2.30 it prints that command for you to run after updating git). Refused for the inside and beside layouts, and, before anything changes, when a row of `repos.tsv` names its repo by a relative path that leaves the workspace (such as `../app`), which would point nowhere after the move: it names each such row; give it its absolute path, commit, and move again. Before it changes `~/.claude.json` or Codex's `config.toml`, it copies the file to `<file>.bak.<time>` beside it; when that copy cannot be written, the move stops there and changes nothing more, with `stop: could not back up <file>: <reason>`. A move that stops for any reason once the folder has moved also prints `stop: the folder has already moved to <new-path>, and its schedules are stopped: run <new-path>/bin/bootstrap.sh once the problem above is fixed`. Exit 0, or 1 when refused or stopped.
+Moves a workspace folder and updates what remembers its path: Claude Code's memory and trusted folders, Codex's trusted folders, the schedules, and each [session](#cabinet-session) (it runs `git worktree repair` with the sessions' new folders; with a git older than 2.30 it prints that command for you to run after updating git). Refused for the inside and beside layouts, and, before anything changes, when a row of `repos.tsv` names its repo by a relative path that leaves the workspace (such as `../app`), which would point nowhere after the move: it names each such row; move that repo inside the workspace, fix its path in `repos.tsv`, commit, and move again. Before it changes `~/.claude.json` or Codex's `config.toml`, it copies the file to `<file>.bak.<time>` beside it; when that copy cannot be written, the move stops there and changes nothing more, with `stop: could not back up <file>: <reason>`. A move that stops for any reason once the folder has moved also prints `stop: the folder has already moved to <new-path>, and its schedules are stopped: run <new-path>/bin/bootstrap.sh once the problem above is fixed`. Exit 0, or 1 when refused or stopped.
 
 ## cabinet remove
 
@@ -609,7 +611,7 @@ In a terminal, text output is styled for people, in the terminal's own colors: h
 | `CABINET_VISIBILITY` | Inside only: `private` or `shared`. |
 | `CABINET_BACKUP_DIR` | Absolute folder for archives, outside the workspace and its repos; empty turns backups off. |
 | `CABINET_BACKUP_TIME` | Time of the daily backup, like `1:00 PM` (default). |
-| `CABINET_BACKUP_KEEP` | How many of this workspace's archives to keep (default 14, at least 1). |
+| `CABINET_BACKUP_KEEP` | How many of this workspace's archives to keep (default 14, at least 1). While a listed repo is not used ([where a repo may live](layouts.md#where-a-repo-may-live)), no old backup is deleted and the backup folder grows; the first backup after its row is fixed or removed deletes every archive past this number at once ([backups](backups.md)). |
 | `CABINET_JOB_TIMEOUT` | Minutes a job may run before it is stopped, for jobs without their own `TIMEOUT` (default 60; `0` for no limit). |
 | `CABINET_BUDGET` | A weekly budget in US dollars for the agent runs Cabinet starts; empty for none. The doctor warns from 80% (`spend.budget`). See [what agent runs cost](concepts.md#what-agent-runs-cost). |
 | `CABINET_PRICE` | Dollars per million tokens, `"<input> <output> [<cached input>]"`, to count runs of a runner that reports only tokens; empty for none. |
@@ -676,7 +678,7 @@ Days are `sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, or their full names, i
 
 ### repos.tsv
 
-Tab separated, one row per repo: name, clone URL (`-` for none), local-only files (space separated, `-` for none), `CLAUDE.md` link (`yes` or `no`), and an optional path where the repo lives (absolute, `~/...`, or relative to the workspace; default `<workspace>/<name>`). Windows line endings are fine. A row whose name is not a plain folder name is skipped with a message. A local-only file is a plain path inside its repo: not starting with `/` or `~`, its parts joined by single `/`, none of them `.` or `..`, and none of the characters `* ? [ ] \` or a control character. Any other entry is skipped by everything that reads the column (`repo snapshot`, bootstrap, the doctor), which go on with the rest, with `repos.tsv: <repo>: skipped the local-only file "<entry>" (not a plain path inside the repo)`; the doctor gives the same words (`repos.local-path`). Nothing is copied, placed or compared through a symlink on the way: when a part of the path in the repo, or `local/`, `local/<repo>` or a part below it, is a symlink, snapshot and bootstrap skip that file with a line, and the doctor names it (`repos.local-path`).
+Tab separated, one row per repo: name, clone URL (`-` for none), local-only files (space separated, `-` for none), `CLAUDE.md` link (`yes` or `no`), and an optional path where the repo lives (absolute, `~/...`, or relative to the workspace; default `<workspace>/<name>`). The folder must be inside the projects folder, not a symlink, and neither it, the name nor a local-only file may have a part named `.git`; otherwise the row is not used ([where a repo may live](layouts.md#where-a-repo-may-live)). Windows line endings are fine. A row whose name is not a plain folder name is skipped with a message. A local-only file is a plain path inside its repo: not starting with `/` or `~`, its parts joined by single `/`, none of them `.` or `..`, and none of the characters `* ? [ ] \` or a control character. Any other entry is skipped by everything that reads the column (`repo snapshot`, bootstrap, the doctor), which go on with the rest, with `repos.tsv: <repo>: skipped the local-only file "<entry>" (not a plain path inside the repo)`; the doctor gives the same words (`repos.local-path`). Nothing is copied, placed or compared through a symlink on the way: when a part of the path in the repo, or `local/`, `local/<repo>` or a part below it, is a symlink, snapshot and bootstrap skip that file with a line, and the doctor names it (`repos.local-path`).
 
 ## Environment variables
 

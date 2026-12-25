@@ -150,12 +150,10 @@ url_ok() { [[ "$1" =~ ^(https://|http://|ssh://|git://|file://|git@[A-Za-z0-9.-]
 
 echo "== Product repos"
 while IFS=$'\t' read -r name url files link path; do
+  # Asked before anything is cloned, placed or linked: a refused row gets nothing (row_refused in lib.sh).
+  if why="$(row_refused "$name" "$path" "$url" "$files")"; then echo "  $name: $why, not used"; failures=1; continue; fi
   repo="$(repo_dir "$path")"
-  rc=0; no_git "$repo" "$url" || rc=$?
-  if ((rc == 2)); then
-    # Outside the projects folder (Rule 2): nothing placed, linked or cloned.
-    echo "  $name: a folder without git outside the projects folder, not used (move it inside, or give it a .git)"; failures=1; continue
-  elif ((rc == 0)); then
+  if no_git "$repo" "$url"; then
     echo "  $name: a folder without git, kept as it is"
   elif [[ ! -e "$repo/.git" ]]; then
     [[ "$url" == - ]] && { echo "  $name: no repo at $repo and no clone URL in repos.tsv"; continue; }
@@ -198,6 +196,7 @@ built=(AGENTS.md ORG.md agents .claude/agents)
 own_git=0
 [[ "$(secrets_hook)" != none && -z "$(git -C "$WS" status --porcelain -- "${built[@]}" 2>/dev/null)" ]] && own_git=1
 while IFS=$'\t' read -r name url files link path; do
+  ! row_refused "$name" "$path" "$url" "$files" >/dev/null || continue
   repo="$(repo_dir "$path")"
   [[ -e "$repo/.git" ]] || continue
   N="$name" node "$LIBJS" has "$WS/AGENTS.md" '/^\| `${N}` \|[^|]*\|\s*TBD\s*\|\s*$/' 2>/dev/null || continue

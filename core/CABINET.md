@@ -10,7 +10,7 @@ Before acting on an owner request, say in one line the problem it solves, as you
 
 ## The workspace
 
-One folder holds the files that tie the project's repos together, and usually the repos themselves; a repo can also live elsewhere (the path column of `repos.tsv`), such as a project the workspace sits beside or inside. The workspace is its own private git repo (except a shared `cabinet/` inside a project, which is part of the project's); each product repo has its own `.git` and is ignored here.
+One folder holds the files that tie the project's repos together, and usually the repos themselves; the path column of `repos.tsv` points at a project the workspace sits beside or inside. The workspace is its own private git repo (except a shared `cabinet/` inside a project, which is part of the project's); each product repo has its own `.git` and is ignored here.
 
 | Path | What it is | Owned by |
 |---|---|---|

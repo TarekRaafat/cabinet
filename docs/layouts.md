@@ -46,13 +46,40 @@ A [session](concepts.md#sessions) of the project is a worktree at `cabinet/sessi
 
 ## beside
 
-The project is not changed at all. The workspace is a folder next to it and points at it with a relative path (`../<project>`) in `repos.tsv`, so the project stays where it is and nothing is cloned again. Fits a product with several repos, or a project you would rather not touch.
+The project is not changed at all. The workspace is a folder next to it and points at it with a relative path (`../<project>`) in `repos.tsv`, so the project stays where it is and nothing is cloned again. Fits a project you would rather not touch, alone or with other repos kept inside it or inside the workspace.
+
+The workspace must sit next to its project: the two in one folder. `cabinet init --beside --workspace <folder>` refuses any other place (`a beside workspace goes next to its project: choose a folder in <the project's parent folder>`). A workspace made elsewhere by an older Cabinet has its project refused ([Where a repo may live](#where-a-repo-may-live)): bootstrap and backups leave the project out until you move the workspace. End its [sessions](concepts.md#sessions) first, then:
+
+1. Stop its schedules, in the workspace: `cabinet bootstrap --no-schedules`, then, when backups are on, `cabinet config --this-machine --backup-dir off --apply`. Bootstrap ends with exit 1 while the project is refused; the schedules are removed all the same.
+2. Move the workspace's folder into the folder that holds the project: `mv <workspace> <the project's parent folder>/`.
+3. In `repos.tsv` there, set the fifth column of the first row to `../<project>`, and commit it.
+4. Run `cabinet update` there.
+5. Turn the schedules on again: `cabinet config --this-machine --clear` when you turned backups off in step 1 (a backup folder or release notice set for this machine only is cleared too: set it again), then `cabinet bootstrap --schedules`. With no schedule stopped in step 1, `cabinet bootstrap` is enough.
+
+## Where a repo may live
+
+Every folder listed in `repos.tsv`, with or without git, must be inside your projects folder, or be that folder itself:
+
+| Layout | The projects folder |
+|---|---|
+| `new`, `around` | the workspace folder |
+| `inside` | the project around `cabinet/` |
+| `beside` | the project next to the workspace (the folder of the first row of `repos.tsv`, whether or not it is cloned yet). A folder inside the workspace counts too, except a folder without git |
+
+In a shared workspace a teammate's commit can change `repos.tsv` or add a symlink, so a row that points anywhere else could place files in, or copy them from, any folder on your machine. Paths are compared resolved, every link in them followed, never by how they are written, and no setting makes a folder elsewhere count. A row is not used for one of four reasons, the first that fits:
+
+- `a .git part in its path`: the row's name, its path, or the folder the path leads to has a part named `.git`, in any letter case.
+- `a symlinked folder (list the real folder)`: the folder itself is a symlink, wherever it points. Write the real folder's path in the fifth column, inside the projects folder.
+- `outside the projects folder (move it inside)`: move the folder inside and correct its path. In `beside`, a second repo next to the project is outside: move it into the project or into the workspace. When it is the project itself, the workspace must sit next to it ([beside](#beside)).
+- `a .git part in a local-only file`: one of the row's local-only files has a part named `.git`. Take it off the list.
+
+Such a row gets nothing, and nothing of it is deleted or rewritten. `cabinet bootstrap` prints `<name>: <reason>, not used`, clones nothing, places no local-only file and exits 1 once every other row is done; `cabinet doctor` gives the same words as a FIX under `repos.present`; `repo snapshot` prints them and copies nothing; `repo add` and `session start` print them and exit 1. `backup create` prints `<name>: not archived, <reason>`, `backup verify` reports it as a problem, and no old backup is deleted until the row is fixed or removed ([Backups](backups.md)). The push gate still guards the repo.
 
 ## Folders without git
 
 The workspace uses git; a project folder needs none. A folder listed in `repos.tsv` that is there, has no `.git`, and holds anything, or has the clone URL `-`, or has its own path as its URL (what `cabinet repo add <its path>` writes), is a folder without git: plain files, another version control system (its `.svn/` and the like are kept as files), or a synced drive. Nothing in `repos.tsv` marks it: the kit reads it from the folder.
 
-It counts only inside your projects folder: the workspace folder in the `around` and `new` layouts, the project around `cabinet/` in `inside`, and the project next to the workspace in `beside` (the folder of the first row of `repos.tsv`, while it has a `.git`). Never the home folder, `/`, the workspace itself, or a folder that holds the projects folder, the workspace or the home folder; and none counts when the projects folder is `/`, the home folder or a folder holding it. Paths are compared resolved, never by how they are written. No setting makes a folder elsewhere count (a synced drive at `~/Dropbox/book`): move it inside, or give it a `.git`. Such a folder gets nothing: `cabinet bootstrap` prints `<name>: a folder without git outside the projects folder, not used (move it inside, or give it a .git)`, places no local-only file in it and exits 1; `cabinet doctor` gives the same words as a FIX under `repos.present`; `repo snapshot` copies nothing from it; `repo list` shows it as `missing`; `backup create` prints `<name>: not archived, outside the projects folder`, and `backup verify` reports it as a problem.
+It counts only strictly inside your projects folder ([Where a repo may live](#where-a-repo-may-live)), and in `beside` only while the project has a `.git`. Never the home folder, `/`, the workspace itself, or a folder that holds the projects folder, the workspace or the home folder; and none counts when the projects folder is `/`, the home folder or a folder holding it. No setting makes a folder elsewhere count (a synced drive at `~/Dropbox/book`): move it inside. Such a folder gets nothing, as any row that is not used, and `repo list` shows it as `missing`.
 
 - `cabinet bootstrap` keeps it as it is (`<name>: a folder without git, kept as it is`): no clone, no `.git` made; its local-only files are placed, and `repo snapshot` copies them back, as for a repo.
 - `cabinet doctor` says `ok`, `<name>: a folder without git at <path>`; `repo list` shows `no git`, and `push-check` gives the reason `no git`.

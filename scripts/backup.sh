@@ -15,7 +15,10 @@
 # keychain (macOS) or the secret store (Linux; bin/bootstrap.sh prints how to create it). Keep the
 # same passphrase in your password manager: without it no archive opens.
 # Keeps the newest CABINET_BACKUP_KEEP archives (at least 1, newest by the time in the name) of
-# this workspace only, and never deletes the one it just wrote. The folder must be outside the
+# this workspace only, and never deletes the one it just wrote. While a repo listed in repos.tsv is
+# refused (row_refused in lib.sh: outside the projects folder, symlinked, a .git part) it is not
+# archived, and no old archive is deleted, since one may hold its only copy; the next backup after its
+# row is fixed or removed deletes every archive past that number at once. The folder must be outside the
 # workspace and every repo it lists: a backup next to what it protects is lost with it, and inside
 # a repo it would copy itself into every later archive and could be committed.
 # Reads repos; never changes them.
@@ -403,16 +406,18 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # Newest first by the time in the name, never by modified time, which a synced drive or a copy changes.
 mine() { ls -1 "$dest" 2>/dev/null | grep -E "^${CABINET_SLUG//./\\.}-[0-9]{8}-[0-9]{6}\.tar\.gz\.enc$" | LC_ALL=C sort -r || true; }
 # What the backup holds: "label<TAB>folder<TAB>place in the archive<TAB>kind", the kind git, nogit (a
-# folder without git, no_git in lib.sh), outside (one outside the projects folder, never archived) or missing. A shared workspace inside a project has no git of its
-# own: the project's repo holds it.
+# folder without git, no_git in lib.sh), refused (row_refused in lib.sh, never archived, with the reason as
+# a fifth field) or missing. A shared workspace inside a project has no git of its own: the project's repo
+# holds it.
 targets() {
-  local name url files link path d kind rc
+  local name url files link path d kind why
   [[ "$(git -C "$WS" rev-parse --show-toplevel 2>/dev/null)" == "$(cd "$WS" && pwd -P)" ]] && printf 'workspace\t%s\tworkspace\tgit\n' "$WS"
   while IFS=$'\t' read -r name url files link path; do
     d="$(repo_dir "$path")"
-    rc=0; no_git "$d" "$url" || rc=$?
-    case $rc in 0) kind=nogit ;; 2) kind=outside ;; *) kind=missing ;; esac
-    [[ ! -e "$d/.git" ]] || kind=git
+    if why="$(row_refused "$name" "$path" "$url" "$files")"; then kind="refused"$'\t'"$why"
+    elif [[ -e "$d/.git" ]]; then kind=git
+    elif no_git "$d" "$url"; then kind=nogit
+    else kind=missing; fi
     printf '%s\t%s\trepos/%s\t%s\n' "$name" "$d" "$name" "$kind"
   done < <(repos)
 }
@@ -455,9 +460,9 @@ if ((verify)); then
         else cmp -s "$1/$f" "$2/$f" || echo "$f"; fi
       done | wc -l | tr -d ' '
     }
-    while IFS=$'\t' read -r name dir sub kind; do
+    while IFS=$'\t' read -r name dir sub kind why; do
       o="$src/$sub" r="$tmp/check/$sub"
-      [[ "$kind" != outside ]] || { problem "$name" "not archived, outside the projects folder"; continue; }
+      [[ "$kind" != refused ]] || { problem "$name" "not archived, $why"; continue; }
       [[ "$kind" != missing ]] || { say "$name" skipped "no repo at $dir, not checked"; continue; }
       [[ -d "$o" ]] || { problem "$name" "not in the archive (back up again)"; continue; }
       if [[ "$kind" == nogit ]]; then
@@ -604,8 +609,9 @@ save_sessions() {
 }
 
 echo "== Repos"
-while IFS=$'\t' read -r name dir sub kind; do
-  [[ "$kind" != outside ]] || { echo "  $name: not archived, outside the projects folder"; continue; }
+refused=""
+while IFS=$'\t' read -r name dir sub kind why; do
+  [[ "$kind" != refused ]] || { echo "  $name: not archived, $why"; refused+="${refused:+, }$name"; continue; }
   if [[ "$kind" == nogit ]]; then save_files "$name" "$dir" "$sub"; continue; fi
   save_repo "$name" "$dir" "$sub"
   [[ "$sub" != repos/* || ! -e "$dir/.git" ]] || save_sessions "$name" "$dir" "$sub"
@@ -623,5 +629,11 @@ mv "$file.part" "$file"
 echo "== Wrote $file ($(du -h "$file" | cut -f1))"
 
 # Only this workspace's archives are removed, never another's in the same folder, and never the one
-# just written (an archive named later, from a clock ahead, can outrank it).
-mine | tail -n +$((CABINET_BACKUP_KEEP + 1)) | while IFS= read -r old; do [[ "$dest/$old" == "$file" ]] || rm -f "$dest/$old"; done
+# just written (an archive named later, from a clock ahead, can outrank it). None at all while this run
+# refused a repo: an old one may hold its only copy.
+if [[ -z "$refused" ]]; then
+  mine | tail -n +$((CABINET_BACKUP_KEEP + 1)) | while IFS= read -r old; do [[ "$dest/$old" == "$file" ]] || rm -f "$dest/$old"; done
+else
+  n=$(( $(mine | wc -l) - CABINET_BACKUP_KEEP ))
+  ((n <= 0)) || echo "== Kept $n archive(s) past the $CABINET_BACKUP_KEEP to keep: $refused not archived, so no old archive is deleted until each is moved or its row removed"
+fi

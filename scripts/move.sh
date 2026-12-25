@@ -51,7 +51,7 @@ while IFS=$'\t' read -r name url files link path; do
   leaves "$path" && out_rows+="  $name ($(printf '%s' "$path" | term_text))"$'\n'
 done <<<"$rows"
 [[ -z "$out_rows" ]] || die "repos.tsv names these repos by a relative path that leaves the workspace, which would point nowhere after the move:
-${out_rows}Give each its absolute path in repos.tsv (the 5th column), commit it, then run the move again."
+${out_rows}Move each repo inside the workspace, fix its path in repos.tsv (the 5th column), commit it, then run the move again."
 [[ -e "$NEW" ]] && die "$NEW already exists"
 [[ -d "$(dirname "$NEW")" ]] || die "$(dirname "$NEW") does not exist"
 case "$NEW" in

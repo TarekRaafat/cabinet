@@ -1615,10 +1615,10 @@ out="$(bk verify)" && fail "a damaged archive verified"
 echo "$out" | grep -q "^  PROBLEM " || fail "the damage was not named: $out"
 cp -p "$T/good.enc" "$a"
 # An incomplete archive: a repo the workspace lists now that the archive does not hold.
-mkrepo "$T/later"; cp "$C/repos.tsv" "$T/repos.bak"; printf 'later\t-\t-\tno\t%s\n' "$T/later" >> "$C/repos.tsv"
+mkrepo "$C/later"; cp "$C/repos.tsv" "$T/repos.bak"; printf 'later\t-\t-\tno\t\n' >> "$C/repos.tsv"
 out="$(bk verify)" && fail "an incomplete archive verified"
 echo "$out" | grep -q 'PROBLEM later: not in the archive' || fail "the missing repo was not named: $out"
-cp "$T/repos.bak" "$C/repos.tsv"
+cp "$T/repos.bak" "$C/repos.tsv"; rm -rf "${C:?}/later"
 # The doctor notes a verify that is missing or old.
 cp "$C/cabinet.env" "$T/env.bak"; sedi "s|^CABINET_BACKUP_DIR=.*|CABINET_BACKUP_DIR=\"$VB\"|" "$C/cabinet.env"
 HOME="$VH" "$C/bin/doctor.sh" 2>&1 | grep -q 'ok    a restore was verified 0 day(s) ago' || fail "the doctor missed a fresh verify"
@@ -5012,14 +5012,14 @@ dj() { (cd "$1" && "$F" doctor --json 2>/dev/null) || true; }
 # res <doctor json> <id>: "<level> <message>" for each result with that ID.
 res() { j -r --arg i "$2" '$.results.filter((r) => r.id == $i).map((r) => r.level + " " + r.message).join("\n")' <<<"$1"; }
 GW="$GS/ws"; "$F" new "$GW" --yes >/dev/null; RS="$(cd "$GS" && pwd -P)"
-grepo "$GS/listed"; grepo "$GS/other"
-printf 'listed\t-\t-\tno\t%s\n' "$GS/listed" >> "$GW/repos.tsv"
+grepo "$GW/listed"; grepo "$GS/other"
+printf 'listed\t-\t-\tno\t%s\n' "$GW/listed" >> "$GW/repos.tsv"
 "$GW/bin/bootstrap.sh" > "$T/gs-boot.out" 2>&1 || true
 cmp -s "$KIT/guardrails/pre-push" "$GK/pre-push" && cmp -s "$KIT/guardrails/cabinet-push-gate.js" "$GK/cabinet-push-gate.js" || fail "bootstrap did not place the push gate and its helper"
 [[ -f "$LG/ws/workspace" ]] || fail "no claim for the test workspace in $LG"
 
 # Part 1. Criteria 1 and 2.
-[[ "$(gp "$GS/listed")" == asks ]] || fail "criterion 1: a push from a listed repo: $(gp "$GS/listed")"
+[[ "$(gp "$GW/listed")" == asks ]] || fail "criterion 1: a push from a listed repo: $(gp "$GW/listed")"
 [[ "$(gp "$GS/other")" == passes ]] || fail "criterion 2: a push from a repo in no workspace: $(gp "$GS/other")"
 printf '#!/bin/sh\nexit 1\n' > "$GS/other/.git/hooks/pre-push"; chmod +x "$GS/other/.git/hooks/pre-push"
 [[ "$(gp "$GS/other")" == "other (exit 1)"* ]] || fail "criterion 2: the repo's own pre-push failing did not stop the push"
@@ -5040,7 +5040,7 @@ GW2="$GS/ws2"; "$F" new "$GW2" --yes >/dev/null; grepo "$GS/second"
 printf 'second\t-\t-\tno\t%s\n' "$GS/second" >> "$GW2/repos.tsv"
 [[ -f "$LG/ws2/workspace" ]] || fail "no claim for the second workspace"
 [[ "$(gp "$GS/second")" == asks ]] || fail "criterion 3(c): a repo the second workspace lists: $(gp "$GS/second")"
-git clone -q "$GS/listed" "$GS/clone2"; org "$GS/clone2"
+git clone -q "$GW/listed" "$GS/clone2"; org "$GS/clone2"
 [[ "$(gp "$GS/clone2")" == passes ]] || fail "criterion 3(d): a second clone of a listed repo: $(gp "$GS/clone2")"
 grepo "$GW/inner"
 [[ "$(gp "$GW/inner")" == asks ]] || fail "criterion 3(e): a repo inside a workspace: $(gp "$GW/inner")"
@@ -5051,7 +5051,7 @@ if [[ "$(uname)" == Darwin && -e "$GS/caseprobe" ]]; then
   [[ "$(gp "$GS/repo-a")" == asks ]] || fail "criterion 3(f): a row in another letter case: $(gp "$GS/repo-a")"
 else echo "  note: criterion 3(f) skipped: this volume is case-sensitive (or this is Linux)"; fi
 printf 'ghost\t-\t-\tno\t%s\n' "$GS/not-here" >> "$GW/repos.tsv"
-[[ "$(gp "$GS/listed")" == asks && "$(gp "$GS/other")" == passes ]] || fail "criterion 3(g): a row for a folder not on this machine"
+[[ "$(gp "$GW/listed")" == asks && "$(gp "$GS/other")" == passes ]] || fail "criterion 3(g): a row for a folder not on this machine"
 
 # Criterion 4: the gate fails closed; the push of criterion 2 asks in each case.
 mv "$GW" "$GW-away"
@@ -5170,7 +5170,7 @@ for x in "$GS/x1 $KIT/guardrails/cabinet-push-gate.js" "$GS/x2 $KIT/guardrails/c
   ! node -e "$SCAN" $x >/dev/null || fail "criterion 6(a): the scan missed a reading in $x"
 done
 # Criterion 6(b): the variables of a Cabinet run change nothing.
-[[ "$(gp "$GS/listed" HEAD CABINET_AGENT=backend CABINET_CREDIT=on)" == asks ]] || fail "criterion 6(b): a push in a Cabinet run"
+[[ "$(gp "$GW/listed" HEAD CABINET_AGENT=backend CABINET_CREDIT=on)" == asks ]] || fail "criterion 6(b): a push in a Cabinet run"
 
 # Criterion 7: bootstrap replaces only the kit's own gate.
 boot() { "$GW/bin/bootstrap.sh" 2>&1 || true; }
@@ -5197,31 +5197,31 @@ hp() {  # hp <folder> <file that sets it> [VAR=value...]: the doctor's repo-hook
   res "$out" guardrails.repo-hookspath | grep -F "fix $d uses core.hooksPath $OH, set in $f" | grep -F "unset it (git -C $d config --file $f --unset core.hooksPath)" \
     | grep -qF "or add a pre-push in $OH that runs the global push gate" || { echo "$d: $(res "$out" guardrails.repo-hookspath)"; return 1; }
 }
-git -C "$GS/listed" config core.hooksPath "$OH"
-hp "$RS/listed" .git/config || fail "criterion 8: local config"
-git -C "$GS/listed" config --unset core.hooksPath
-git -C "$GS/listed" config extensions.worktreeConfig true; git -C "$GS/listed" config --worktree core.hooksPath "$OH"
-hp "$RS/listed" .git/config.worktree || fail "criterion 8: worktree config"
-git -C "$GS/listed" config --worktree --unset core.hooksPath
-printf '[core]\n\thooksPath = %s\n' "$OH" > "$GS/inc.gitconfig"; git -C "$GS/listed" config include.path "$GS/inc.gitconfig"
-hp "$RS/listed" "$GS/inc.gitconfig" || fail "criterion 8: an included file"
-git -C "$GS/listed" config --unset include.path
+git -C "$GW/listed" config core.hooksPath "$OH"
+hp "$RS/ws/listed" .git/config || fail "criterion 8: local config"
+git -C "$GW/listed" config --unset core.hooksPath
+git -C "$GW/listed" config extensions.worktreeConfig true; git -C "$GW/listed" config --worktree core.hooksPath "$OH"
+hp "$RS/ws/listed" .git/config.worktree || fail "criterion 8: worktree config"
+git -C "$GW/listed" config --worktree --unset core.hooksPath
+printf '[core]\n\thooksPath = %s\n' "$OH" > "$GS/inc.gitconfig"; git -C "$GW/listed" config include.path "$GS/inc.gitconfig"
+hp "$RS/ws/listed" "$GS/inc.gitconfig" || fail "criterion 8: an included file"
+git -C "$GW/listed" config --unset include.path
 printf '[core]\n\thooksPath = %s\n' "$OH" > "$GS/system.gitconfig"
 # Git reads the global config after the system one, so the system's value is the one git uses only while the global sets none.
 printf '[user]\n\tname = Test\n' > "$GS/global-nohooks"
-hp "$RS/listed" "$GS/system.gitconfig" -u GIT_CONFIG_NOSYSTEM GIT_CONFIG_SYSTEM="$GS/system.gitconfig" GIT_CONFIG_GLOBAL="$GS/global-nohooks" || fail "criterion 8: the system config"
-hp "$RS/listed" .git/config >/dev/null 2>&1 && fail "criterion 8: a FIX with nothing set"
+hp "$RS/ws/listed" "$GS/system.gitconfig" -u GIT_CONFIG_NOSYSTEM GIT_CONFIG_SYSTEM="$GS/system.gitconfig" GIT_CONFIG_GLOBAL="$GS/global-nohooks" || fail "criterion 8: the system config"
+hp "$RS/ws/listed" .git/config >/dev/null 2>&1 && fail "criterion 8: a FIX with nothing set"
 git -C "$GW" config core.hooksPath "$OH"
 hp "$RS/ws" .git/config || fail "criterion 8: the workspace"
 git -C "$GW" config --unset core.hooksPath
 git -C "$s" config --worktree core.hooksPath "$OH"
 hp "$RS/ws/sessions/listed/gs1" "$(git -C "$s" rev-parse --path-format=absolute --git-dir)/config.worktree" || hp "$RS/ws/sessions/listed/gs1" "$(cd "$(git -C "$s" rev-parse --git-dir)" && pwd -P)/config.worktree" \
   || fail "criterion 8: a session worktree"
-git -C "$s" config --worktree --unset core.hooksPath; git -C "$GS/listed" config --unset extensions.worktreeConfig
+git -C "$s" config --worktree --unset core.hooksPath; git -C "$GW/listed" config --unset extensions.worktreeConfig
 # Criterion 9: the global folder set locally is fine; a repo that is not Cabinet's is never read.
-git -C "$GS/listed" config core.hooksPath "$GK"; git -C "$GS/other" config core.hooksPath "$OH"
+git -C "$GW/listed" config core.hooksPath "$GK"; git -C "$GS/other" config core.hooksPath "$OH"
 out="$(dj "$GW")"; [[ -z "$(res "$out" guardrails.repo-hookspath)" ]] || fail "criterion 9: $(res "$out" guardrails.repo-hookspath)"
-git -C "$GS/listed" config --unset core.hooksPath; git -C "$GS/other" config --unset core.hooksPath
+git -C "$GW/listed" config --unset core.hooksPath; git -C "$GS/other" config --unset core.hooksPath
 
 # Part 3. Codex, Gemini CLI and agy: a PATH without the real tools (node and git linked), and a fake codex.
 mkdir -p "$GS/tools" "$GS/fake" "$GH/.codex/rules" "$GH/.gemini/policies" "$GH/.gemini/antigravity-cli"
@@ -6001,12 +6001,15 @@ mkr "$MW/app"; printf 'app\t-\t-\tno\tapp\n' >> "$MW/repos.tsv"
 mkr "$T/mv-beside"; printf 'beside\t-\t-\tno\t../mv-beside\nodd\t-\t-\tno\tx/../../mv-beside\n' >> "$MW/repos.tsv"; git -C "$MW" add -A; git -C "$MW" commit -qm repos
 st=0; o="$(cd "$MW" && "$F" move "$T/mv-new" 2>&1)" || st=$?
 ((st == 1)) && [[ -d "$MW" && ! -e "$T/mv-new" ]] || fail "move with a ../ repo was not refused, or moved: $st $o"
-grep -qF 'beside (../mv-beside)' <<<"$o" && grep -qF 'odd (x/../../mv-beside)' <<<"$o" && grep -q 'absolute path' <<<"$o" && ! grep -qF 'app (' <<<"$o" || fail "the refusal does not name each ../ row and what to do: $o"
+grep -qF 'beside (../mv-beside)' <<<"$o" && grep -qF 'odd (x/../../mv-beside)' <<<"$o" && grep -qF 'Move each repo inside the workspace, fix its path in repos.tsv' <<<"$o" && ! grep -q 'absolute path' <<<"$o" && ! grep -qF 'app (' <<<"$o" || fail "the refusal does not name each ../ row and what to do: $o"
 (cd "$MW" && "$F" move "$T/mv-new" --dry-run) >/dev/null 2>&1 && fail "move --dry-run with a ../ repo was not refused"
-# With that row absolute, the move goes ahead and the session follows the workspace.
+# With that row absolute, the move goes ahead and the session follows the workspace. That repo is outside, so
+# session start refuses it now: s2 stands for a session made before that (0.8.7), which move still repairs and
+# session end still ends.
 grep -v 'mv-beside' "$MW/repos.tsv" > "$T/mv-tsv"; printf 'beside\t-\t-\tno\t%s\n' "$T/mv-beside" >> "$T/mv-tsv"; cat "$T/mv-tsv" > "$MW/repos.tsv"; git -C "$MW" commit -qam "absolute"
 (cd "$MW" && "$F" session start s1 --repo app) >/dev/null || fail "session start s1"
-(cd "$MW" && "$F" session start s2 --repo beside) >/dev/null || fail "session start s2"
+(cd "$MW" && "$F" session start s2 --repo beside) >/dev/null 2>&1 && fail "session start in a repo outside the projects folder"
+git -C "$T/mv-beside" worktree add -q -b session/s2 "$MW/sessions/beside/s2" || fail "session s2"
 echo w > "$MW/sessions/app/s1/w"; git -C "$MW/sessions/app/s1" add w; git -C "$MW/sessions/app/s1" commit -qm "session work"
 NW="$T/mv-new"
 o="$(cd "$MW" && "$F" move "$NW" 2>&1)" || fail "move: $o"
@@ -6016,6 +6019,7 @@ o="$(cd "$NW" && "$F" session list --json)"
 j -e --arg f "$NW/sessions/app/s1" '$.some((s) => s.name == "s1" && s.folder == $f && s.gone === false && s.ahead == 1) && $.some((s) => s.name == "s2" && s.gone === false)' <<<"$o" >/dev/null || fail "session list after a move: $o"
 [[ "$(git -C "$NW/sessions/app/s1" rev-parse --show-toplevel)" == "$NW/sessions/app/s1" ]] || fail "the session's folder no longer finds its repo"
 o="$(cd "$NW" && "$F" session end s1 2>&1)" && [[ ! -e "$NW/sessions/app/s1" ]] && git -C "$NW/app" rev-parse -q --verify session/s1 >/dev/null || fail "session end s1 after a move: $o"
+o="$(cd "$NW" && "$F" session end s2 2>&1)" && [[ ! -e "$NW/sessions/beside/s2" ]] || fail "session end s2, a session of a repo outside: $o"
 grep -q 'worktree repair' "$KIT/docs/commands.md" && grep -q 'leaves the workspace' "$KIT/docs/commands.md" || fail "docs/commands.md does not say what move refuses and repairs"
 wsrm "$NW" || true
 export HOME="$oh" GIT_CONFIG_GLOBAL="$og"
@@ -6924,7 +6928,10 @@ o="$(L delete-plan incoming "$x/t" --git "$x/g" HEAD HEAD --keep "$x/k" --dry-ru
 
 # 39. A repo outside T, restored from the archived repos.tsv, changes only after the one question.
 x="$T/nc-$n"; mkdir -p "$x/docs"; git init -q "$x"; echo a > "$x/docs/a.md"
-printf 'nc\t-\t-\tno\t%s\n' "$x" >> "$W/repos.tsv"; git -C "$W" commit -qam nc; A39="$(bk rr-a39)"
+printf 'nc\t-\t-\tno\t%s\n' "$x" >> "$W/repos.tsv"; git -C "$W" commit -qam nc
+# A backup leaves such a repo out since 0.8.7: the archive stands for one made before, with row_refused off in this
+# workspace's copy of lib.sh.
+cp -p "$W/bin/lib.sh" "$T/rr-lib"; echo 'row_refused() { return 1; }' >> "$W/bin/lib.sh"; A39="$(bk rr-a39)"; cat "$T/rr-lib" > "$W/bin/lib.sh"
 rm -rf "$x"; mkdir "$x"; printf mine > "$x/docs"
 fresh r39; b4="$(dsnap "$T/r39")"; bk="$(dsnap "$x")"
 o="$(rst no "$F" backup restore "$A39" "$T/r39" --force)"
@@ -10895,9 +10902,9 @@ outside() {
   printf '%s\t-\tplanted.txt\t-\t%s\n' "$n" "$p" >> "$NW/repos.tsv"
   mkdir -p "$NW/local/$n"; echo planted-1 > "$NW/local/$n/planted.txt"
   st=0; out="$(ng bootstrap)" || st=$?
-  ((st == 1)) && grep -qF "$n: a folder without git outside the projects folder, not used (move it inside, or give it a .git)" <<<"$out" || fail "$3 ($n): bootstrap: exit $st: $out"
+  ((st == 1)) && grep -qF "$n: outside the projects folder (move it inside), not used" <<<"$out" || fail "$3 ($n): bootstrap: exit $st: $out"
   [[ ! -e "$p/planted.txt" ]] || fail "$3 ($n): planted.txt placed in $p: $out"
-  dj "\$.results.some((r) => r.id == \"repos.present\" && r.level == \"fix\" && r.message.includes(\"$n: a folder without git outside the projects folder\"))" | grep -qx true \
+  dj "\$.results.some((r) => r.id == \"repos.present\" && r.level == \"fix\" && r.message.includes(\"$n: outside the projects folder (move it inside), not used\"))" | grep -qx true \
     || fail "$3 ($n): no fix repos.present: $(ng doctor --json)"
   echo planted-2 > "$p/planted.txt"
   out="$(ng repo snapshot)" || fail "$3 ($n): snapshot: $out"
@@ -10929,7 +10936,7 @@ both() {
     printf '%s\t-\tplanted.txt\t-\t%s\n' "$n" "$p" >> "$NW/repos.tsv"; mkdir -p "$NW/local/$n"; echo planted-1 > "$NW/local/$n/planted.txt"
   done
   st=0; out="$(ng bootstrap)" || st=$?
-  ((st == 1)) && grep -qF "$1: a folder without git, kept as it is" <<<"$out" && grep -qF "$3: a folder without git outside the projects folder, not used" <<<"$out" \
+  ((st == 1)) && grep -qF "$1: a folder without git, kept as it is" <<<"$out" && grep -qF "$3: outside the projects folder (move it inside), not used" <<<"$out" \
     || fail "$5: bootstrap: exit $st: $out"
   [[ "$(cat "$2/planted.txt" 2>/dev/null)" == planted-1 && ! -e "$4/planted.txt" ]] || fail "$5: planted.txt: $out"
 }
@@ -10948,7 +10955,7 @@ mkrepo "$T/n6-home"; mkdir -p "$T/n6-home/sub"; echo s > "$T/n6-home/sub/s.txt";
 awk -F'\t' -v OFS='\t' -v h="$T/n6-home" '!/^#/ && NF >= 2 && !d { $5 = h; d = 1 } { print }' "$NW/repos.tsv" > "$T/ng-tsv" && cat "$T/ng-tsv" > "$NW/repos.tsv"
 printf 'hsub\t-\t-\t-\t%s\n' "$T/n6-home/sub" >> "$NW/repos.tsv"
 st=0; out="$(HOME="$T/n6-home" PATH="$T/shim:$PATH" "$F" -C "$NW" bootstrap 2>&1)" || st=$?
-grep -qF 'hsub: a folder without git outside the projects folder, not used' <<<"$out" || fail "N6: a folder in a HOME kept in git used: exit $st: $out"
+grep -qF 'hsub: outside the projects folder (move it inside), not used' <<<"$out" || fail "N6: a folder in a HOME kept in git used: exit $st: $out"
 cat "$T/ng-tsv-beside" > "$NW/repos.tsv"   # the section's last line removes it
 # 14. The docs say so.
 grep -qF 'The workspace uses git; a project folder needs none' "$KIT/docs/layouts.md" || fail "criterion 14: layouts.md sentence"
@@ -11229,6 +11236,237 @@ done
 for t in "exact revert" "on some entry" "done and released" "passed on another entry"; do
   ! grep -qF "$t" <<<"$x" && ! grep -qF "$t" "$KIT/docs/commands.md" || fail "criterion 14: CHANGELOG 0.8.7 or docs/commands.md still says: $t"
 done
+  return 0   # a last "check && fail" line must not end the run
+}
+
+section "repo folders stay inside the projects folder" ""
+s139() {
+# specs/repo-roots.md, criteria 1 to 15 and 17 to 19, and the plan's extra cases. Its own HOME and global git
+# config, restored at the end; every path under $R. Fixture A is made once and copied back before each case.
+local oh="$HOME" og="$GIT_CONFIG_GLOBAL" R W E B RP out st b x p n sum f t
+R="$(cd "$T" && pwd -P)/rf"; mkdir -p "$R/home"
+export HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig"
+printf '[user]\n\tname = Test\n\temail = test@example.com\n' > "$GIT_CONFIG_GLOBAL"
+W="$R/a/ws" E="$R/a/elsewhere" RP="$R/a/remote.git"
+local O="outside the projects folder (move it inside)" SL="a symlinked folder (list the real folder)" G="a .git part in its path" LF="a .git part in a local-only file"
+mkr() { mkdir -p "$1" && git -C "$1" init -q -b main && echo x > "$1/f" && git -C "$1" add -A && git -C "$1" commit -qm init; }
+run() { st=0; out="$("$@" 2>&1)" || st=$?; }
+sha() { cksum < "$1"; }
+# Fixture A. W is ws in the layout new, bootstrapped before any row.
+"$F" new "$W" --yes >/dev/null 2>&1 || fail "fixture A: new"
+"$W/bin/bootstrap.sh" >/dev/null 2>&1 || fail "fixture A: bootstrap"
+mkr "$R/seed"; git clone -q --bare "$R/seed" "$RP"; mkr "$E"; echo secret > "$E/.env"
+git -C "$W" add -A; git -C "$W" commit -qm setup >/dev/null 2>&1 || true
+cp -pR "$R/a" "$R/a-kept"
+fa() { rm -rf "${R:?}/a"; cp -pR "$R/a-kept" "$R/a"; }
+# row <workspace> <name> <url> <files> [<path>]: a row by hand, committed as a teammate's commit would be.
+row() { printf '%s\t%s\t%s\tno\t%s\n' "$2" "$3" "$4" "${5:-}" >> "$1/repos.tsv"; git -C "$1" commit -qm "row $2" -- repos.tsv; }
+rows0() { grep '^#' "$1/repos.tsv" > "$T/rf-tsv" || true; cat "$T/rf-tsv" > "$1/repos.tsv"; git -C "$1" diff --quiet -- repos.tsv || git -C "$1" commit -qm "no rows" -- repos.tsv; }
+# Snapshot S: every path and file under the fixture, outside each .git, with each repo's refs and worktrees.
+snap() { dsnap "$R/a"; }
+# refused <criterion> <line> <command>...: exit 1 (0 with OK=0), the whole line in the output, and Snapshot S as before.
+refused() {
+  local c="$1" l="$2"; shift 2; b="$(snap)"; run "$@"
+  [[ "$st" == "${OK:-1}" ]] && sed 's/^  //' <<<"$out" | grep -qxF -- "$l" || fail "$c: no line '$l' (exit $st): $out"
+  [[ "$(snap)" == "$b" ]] || fail "$c: something was written for a refused row: $out"
+}
+boot() { refused "$1" "$2, not used" "$W/bin/bootstrap.sh"; }
+psnap() { OK=0 refused "$1, snapshot" "$2, not used" "$W/bin/repo.sh" snapshot; }
+# fixes <workspace>: the message of each repos.present fix. present <workspace>: none, in a doctor that read the repos.
+fixes() { ("$1/bin/doctor.sh" --json 2>/dev/null || true) | j -r '$.results.filter((r) => r.id == "repos.present" && r.level == "fix").map((r) => r.message).join("\n")'; }
+present() { ("$1/bin/doctor.sh" --json 2>/dev/null || true) | j -e '!$.results.some((r) => r.id == "repos.present" && r.level == "fix") && $.results.some((r) => r.section == "Product repos")' >/dev/null; }
+
+# 1, 3, 9, 11 and 14: an absolute path outside, with git; every command that would touch it.
+fa; mkdir -p "$W/local/app"; echo planted > "$W/local/app/.env"; row "$W" app "$RP" .env "$E"
+sum="$(sha "$W/repos.tsv")"
+boot "criterion 1" "app: $O"
+[[ "$(cat "$E/.env")" == secret ]] || fail "criterion 1: .env replaced"
+[[ "$(fixes "$W")" == "app: $O, not used" ]] || fail "criterion 1: the doctor (S2: no word of backups without a backup folder): $(fixes "$W")"
+psnap "criterion 3" "app: $O"
+for x in "--repo app" ""; do
+  b="$(snap)"; st=0; out="$("$F" -C "$W" session start s $x 2>&1 >/dev/null)" || st=$?
+  ((st == 1)) && grep -qxF "app: $O, not used" <<<"$out" && [[ "$(snap)" == "$b" ]] || fail "criterion 3: session start $x: exit $st: $out"
+done
+[[ "$(node "$KIT/guardrails/cabinet-push-gate.js" "$E" "$E/.git")" == cabinet ]] || fail "criterion 14: the push gate no longer guards a refused repo"
+[[ "$(node "$KIT/guardrails/cabinet-push-gate.js" "$R/seed" "$R/seed/.git")" == outside ]] || fail "criterion 14, control: a repo in no workspace"
+row "$W" web "$RP" -; run "$W/bin/bootstrap.sh"
+((st == 1)) && [[ -e "$W/web/.git" && "$(cat "$E/.env")" == secret ]] || fail "criterion 9: exit $st: $out"
+L drop "$W/repos.tsv" '/^web\t/'; [[ "$(sha "$W/repos.tsv")" == "$sum" ]] || fail "criterion 11: repos.tsv rewritten"
+# 1, a folder without git; a TBD builder stays TBD for a refused row and is set for one that is used.
+fa; mv "$E/.git" "$R/e-git"; mkdir -p "$W/local/app"; echo planted > "$W/local/app/.env"; row "$W" app - .env "$E"
+boot "criterion 1, without git" "app: $O"
+[[ "$(fixes "$W")" == "app: $O, not used" ]] || fail "criterion 1, without git: the doctor: $(fixes "$W")"
+fa; echo '{}' > "$E/package.json"; row "$W" app - - "$E"; mkr "$W/in"; row "$W" in - -
+L after "$W/AGENTS.md" '/^\| workspace \(this folder\)/' $'| `app` | x | TBD |\n| `in` | x | TBD |'; git -C "$W" commit -qm team -- AGENTS.md
+run "$W/bin/bootstrap.sh"
+grep -qE '^\| `app` \| x \| TBD \|' "$W/AGENTS.md" && grep -qE '^\| `in` \| x \| [a-z]+ \|' "$W/AGENTS.md" || fail "a refused row's TBD builder: $(grep -E '^\| `(app|in)`' "$W/AGENTS.md"): $out"
+
+# 2. No clone outside.
+fa; row "$W" app "$RP" - '~/x'; boot "criterion 2" "app: $O"; [[ ! -e "$HOME/x" ]] || fail "criterion 2: cloned into the home folder"
+
+# 5. A symlinked folder, wherever it points and however it is written; a link above the folder.
+fa; ln -s "$E" "$W/app"; row "$W" app "$RP" .env; mkdir -p "$W/local/app"; echo planted > "$W/local/app/.env"
+sum="$(sha "$W/repos.tsv")"; boot "criterion 5" "app: $SL"; psnap "criterion 5" "app: $SL"
+[[ "$(sha "$W/repos.tsv")" == "$sum" ]] || fail "criterion 11: repos.tsv rewritten (5)"
+for p in "" app/ app/. app//; do
+  fa; mkr "$W/real"; ln -s "$W/real" "$W/app"; row "$W" app - - "$p"; boot "criterion 5, a link inside, path '$p'" "app: $SL"
+done
+fa; ln -s "$R/a" "$W/link"; row "$W" app "$RP" .env link/elsewhere; boot "criterion 5, a link above" "app: $O"
+
+# 6. A .git part in the path, as written in any case, and resolved.
+for p in app/.git/hooks app/.GIT/hooks link/hooks; do
+  fa; mkr "$W/app"; ln -s "$W/app/.git" "$W/link"; mkdir -p "$W/local/hooks"; echo evil > "$W/local/hooks/pre-commit"
+  row "$W" hooks - pre-commit "$p"; sum="$(sha "$W/repos.tsv")"; x="$(ls -A "$W/app/.git" "$W/app/.git/hooks")"
+  boot "criterion 6 ($p)" "hooks: $G"
+  [[ "$(ls -A "$W/app/.git" "$W/app/.git/hooks")" == "$x" && "$(sha "$W/repos.tsv")" == "$sum" ]] || fail "criterion 6 ($p): .git changed"
+done
+# 7. A .git part in a local-only file, second in the list too.
+for f in .git/hooks/pre-commit .GIT/hooks/pre-commit sub/.git/x "ok.txt .git/hooks/pre-commit"; do
+  fa; mkr "$W/app"; for x in $f; do mkdir -p "$W/local/app/$(dirname "$x")"; echo evil > "$W/local/app/$x"; done
+  row "$W" app - "$f"; boot "criterion 7 ($f)" "app: $LF"
+  for x in $f; do [[ ! -e "$W/app/$x" ]] || fail "criterion 7: $x placed"; done
+done
+# Control: a name that only holds .git is no .git part.
+fa; mkr "$W/app.git"; mkdir -p "$W/local/app.git"; echo 1 > "$W/local/app.git/x.git"; row "$W" app.git - "x.git"
+run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ -f "$W/app.git/x.git" ]] || fail "criterion 7, control: exit $st: $out"
+# 8. A row named .git, in any case.
+fa; row "$W" .git - -; boot "criterion 8" ".git: $G"
+for n in .git .GIT; do
+  fa; mkr "$W/app"; echo c > "$W/app/config"; echo h > "$W/app/HEAD"; row "$W" "$n" - "config HEAD" app
+  boot "criterion 8 ($n)" "$n: $G"; psnap "criterion 8 ($n)" "$n: $G"
+  [[ -z "$(ls -A "$W/local" 2>/dev/null | grep -i '^\.git$')" ]] || fail "criterion 8 ($n): local/ holds a .git"
+done
+
+# 10. repo add, and its control.
+fa; ln -s "$E" "$W/app"; sum="$(sha "$W/repos.tsv")"
+refused "criterion 10" "app: $SL, not used" "$F" -C "$W" repo add "$W/app"
+[[ "$(sha "$W/repos.tsv")" == "$sum" ]] || fail "criterion 10: repos.tsv changed"
+run "$F" -C "$W" repo add "$RP"; ((st == 0)) && grep -q $'^remote\t' "$W/repos.tsv" || fail "criterion 10, control: exit $st: $out"
+run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ -e "$W/remote/.git" ]] || fail "criterion 10, control: bootstrap: exit $st: $out"
+
+# The plan's paths with .. after a link or a missing part: where the system would go, not the text.
+fa; mkdir -p "$R/a/out/deep"; ln -s "$R/a/out/deep" "$W/link"; mkr "$W/victim"; mkr "$R/a/out/victim"; echo outside > "$R/a/out/victim/.env"
+mkdir -p "$W/local/victim"; echo planted > "$W/local/victim/.env"; row "$W" victim "$RP" .env link/../victim
+boot "link/../victim" "victim: $O"; psnap "link/../victim" "victim: $O"
+for p in missing/../link/out missing/../../out2; do
+  fa; mkdir -p "$R/a/far"; ln -s "$R/a/far" "$W/link"; row "$W" app "$RP" - "$p"; boot "$p" "app: $O"
+  [[ -z "$(ls -A "$R/a/far")" && ! -e "$R/a/out2" ]] || fail "$p: cloned outside"
+done
+fa; row "$W" app "$RP" - missing/../app; run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ -e "$W/app/.git" ]] || fail "missing/../app: exit $st: $out"
+# A link that comes with the repo cloned just before it, in the same run.
+git clone -q "$RP" "$R/lk" 2>/dev/null; ln -s "$E" "$R/lk/to"; git -C "$R/lk" add to; git -C "$R/lk" commit -qm link; git clone -q --bare "$R/lk" "$R/lk.git"
+fa; row "$W" one "$R/lk.git" -; row "$W" two "$RP" - one/to/two
+run "$W/bin/bootstrap.sh"; ((st == 1)) && [[ -L "$W/one/to" && ! -e "$E/two" ]] && grep -qxF "  two: $O, not used" <<<"$out" || fail "a link cloned just before: exit $st: $out"
+
+# 12. Controls: a repo inside is cloned; a workspace that holds the home folder still uses its repos with git.
+fa; row "$W" app "$RP" -; run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ -e "$W/app/.git" ]] || fail "criterion 12: exit $st: $out"
+mkdir -p "$W/home"; (HOME="$W/home"; present "$W") || fail "criterion 12, the home folder inside: $(HOME="$W/home" fixes "$W")"
+# Fixture B: beside. bfix [<option>...] makes it new: P is the project, BW the workspace.
+local P="$R/b/proj" BW="$R/b/proj-hq"
+bfix() { [[ ! -f "$BW/cabinet.env" ]] || wsrm "$BW" || true; rm -rf "${R:?}/b"; mkr "$P"; (cd "$P" && "$F" init --yes --beside ${@+"$@"}) >/dev/null 2>&1 || fail "fixture B"; }
+bfix; run "$BW/bin/bootstrap.sh"; ((st == 0)) && present "$BW" || fail "criterion 12, beside: exit $st: $out $(fixes "$BW")"
+run "$F" -C "$BW" repo add "$RP"; ((st == 0)) || fail "criterion 12, beside: repo add: $out"
+run "$BW/bin/bootstrap.sh"; ((st == 0)) && [[ -e "$BW/remote/.git" ]] && present "$BW" || fail "criterion 12, beside, a repo in the workspace: exit $st: $out $(fixes "$BW")"
+# 13. A second repo next to the project.
+mkr "$R/b/api"; row "$BW" api - - ../api; b="$(dsnap "$R/b")"; run "$BW/bin/bootstrap.sh"
+((st == 1)) && grep -qxF "  api: $O, not used" <<<"$out" && [[ "$(dsnap "$R/b")" == "$b" ]] || fail "criterion 13: exit $st: $out"
+# first <url> <path>: the first row of BW, rewritten and committed.
+first() { rows0 "$BW"; row "$BW" proj "$1" - "$2"; }
+# 12. The project not cloned yet.
+bfix; mv "$P" "$R/b/away"; first "$RP" ../proj
+run "$BW/bin/bootstrap.sh"; ((st == 0)) && [[ -e "$P/.git" ]] || fail "criterion 12, beside, the project not cloned yet: exit $st: $out"
+# 17. A commit that points the first row elsewhere takes no other row with it.
+bfix; mkr "$R/b/other/elsewhere"; mkr "$R/b/other/elsewhere/sub"; first - "$R/b/other/elsewhere"; row "$BW" sub - - "$R/b/other/elsewhere/sub"
+b="$(dsnap "$R/b")"; run "$BW/bin/bootstrap.sh"
+((st == 1)) && grep -qxF "  proj: $O, not used" <<<"$out" && grep -qxF "  sub: $O, not used" <<<"$out" && [[ "$(dsnap "$R/b")" == "$b" ]] || fail "criterion 17: exit $st: $out"
+
+# 18 (i). init --workspace elsewhere, --dry-run too; next to the project it is fine.
+mkr "$R/c/proj"
+for x in "" --dry-run; do
+  run in_dir "$R/c/proj" "$F" init --yes --beside --workspace "$R/c/other/hq" $x
+  ((st == 1)) && grep -qF "a beside workspace goes next to its project: choose a folder in $R/c" <<<"$out" && [[ ! -e "$R/c/other" ]] || fail "criterion 18 (i) $x: exit $st: $out"
+done
+run in_dir "$R/c/proj" "$F" init --yes --beside --workspace "$R/c/hq"; ((st == 0)) && grep -q $'\t../proj$' "$R/c/hq/repos.tsv" || fail "criterion 18 (i), next to it: exit $st: $out"
+# 18 (ii). A workspace set up elsewhere by an older kit, and the steps of docs/layouts.md, "beside".
+local OW="$R/b/other/proj-hq" LB=ai.cabinet.proj-hq
+bfix --backup-dir "$R/bk18"; mkdir -p "$R/b/other"; first - ../../proj; mv "$BW" "$OW"
+run "$F" -C "$OW" bootstrap; ((st == 1)) && grep -qxF "  proj: $O, not used" <<<"$out" || fail "criterion 18 (ii): exit $st: $out"
+live() { local f; for f in "$HOME/$SD/$LB".*"$SX"; do [[ ! -f "$f" ]] || echo "$(basename "$f" "$SX") $(pf sched_ws "$f")"; done; }
+[[ "$(live)" == "$LB.backup $OW"$'\n'"$LB.brief $OW" ]] || fail "criterion 18 (ii): the schedules before: $(live)"
+for x in 'cabinet bootstrap --no-schedules' 'cabinet config --this-machine --backup-dir off --apply' 'cabinet config --this-machine --clear' 'cabinet bootstrap --schedules' 'cabinet update'; do
+  awk '/^## /{ on = ($0 == "## beside") } on' "$KIT/docs/layouts.md" | grep -qF "\`$x\`" || fail "criterion 18: docs/layouts.md, beside, does not give the step: $x"
+done
+"$F" -C "$OW" bootstrap --no-schedules >/dev/null 2>&1 || true
+"$F" -C "$OW" config --this-machine --backup-dir off --apply >/dev/null 2>&1 || true
+[[ -z "$(live)" ]] || fail "criterion 18 (ii), step 1: a schedule is left: $(live)"
+mv "$OW" "$R/b/"; first - ../proj
+run "$F" -C "$BW" update; ((st == 0)) || fail "criterion 18 (ii): update: $out"
+run "$F" -C "$BW" config --this-machine --clear; ((st == 0)) || fail "criterion 18 (ii): config --clear: $out"
+run "$F" -C "$BW" bootstrap --schedules; ((st == 0)) && present "$BW" || fail "criterion 18 (ii), after the steps: exit $st: $out $(fixes "$BW")"
+[[ "$(live)" == "$LB.backup $BW"$'\n'"$LB.brief $BW" ]] || fail "criterion 18 (ii): the schedules after: $(live)"
+! grep -rqF "$OW" "$HOME/$SD" || fail "criterion 18 (ii): a schedule still names the old folder"
+: > "$T/fake.log"; cmd_of "$HOME/$SD/$LB.brief$SX" > "$T/rf-cmd"
+node -e 'const a = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); require("node:child_process").spawnSync(a[0], a.slice(1), { cwd: "/", stdio: "ignore" })' "$T/rf-cmd"
+grep -q '^claude .*--agent chief-of-staff' "$T/fake.log" || fail "criterion 18 (ii): the scheduled command does not run the job: $(cat "$T/rf-cmd" "$T/fake.log")"
+wsrm "$BW" || true
+
+# 4 and 19. Backups. ks: criterion 19's start, two old archives of a workspace with app in it, KEEP 2.
+B="$R/bk"
+bk() { st=0; out="$(CABINET_BACKUP_PASSPHRASE=t "$W/bin/backup.sh" "$@" 2>&1)" || st=$?; }
+one() { sleep 1; bk create; ((st == 0)) || fail "$1: create: $out"; }   # its stamp is in seconds
+count() { ls "$B" | wc -l | tr -d ' '; }
+kept() { grep '^== Kept' <<<"$out" || true; }
+# has_app: the newest archive holds repos/app/.
+has_app() { local d; d="$(mktemp -d "$T/rf-open.XXXXXX")"; node "$KIT/scripts/lib.js" backup-open "$B/$(ls "$B" | tail -1)" "$d/p.tgz" 3<<<t || fail "the newest archive does not open"; tar -tzf "$d/p.tgz" | grep '/repos/app/' >/dev/null; }
+fa; sedi "s|^CABINET_BACKUP_DIR=.*|CABINET_BACKUP_DIR=\"$B\"|; s|^CABINET_BACKUP_KEEP=.*|CABINET_BACKUP_KEEP=2|" "$W/cabinet.env"; git -C "$W" commit -qm backups -- cabinet.env
+mkr "$W/app"; row "$W" app - -; bk create; ((st == 0)) || fail "criterion 19: the first backup: $out"
+f="$(ls "$B")"; mv "$B/$f" "$B/ws-20260101-000000.tar.gz.enc"; cp -p "$B/ws-20260101-000000.tar.gz.enc" "$B/ws-20260102-000000.tar.gz.enc"
+has_app || fail "criterion 19: the old archives do not hold app"
+keepas() { mkdir "$R/$1"; cp -pR "$R/a" "$R/$1/a"; cp -pR "$B" "$R/$1/bk"; }
+back() { rm -rf "${R:?}/a" "${B:?}"; cp -pR "$R/$1/a" "$R/a"; cp -pR "$R/$1/bk" "$B"; }
+keepas start; ks() { back start; }
+# app <path> [<files>]: app's row, rewritten.
+app() { rows0 "$W"; row "$W" app - "${2:--}" "$1"; }
+KL() { echo "== Kept $1 archive(s) past the 2 to keep: $2 not archived, so no old archive is deleted until each is moved or its row removed"; }
+ND="no old backup is deleted until this is fixed"
+# 4, and 19 (i).
+ks; app "$E"; one "19 (i)"
+grep -qxF "  app: not archived, $O" <<<"$out" && [[ "$(count)" == 3 && "$(tail -1 <<<"$out")" == "$(KL 1 app)" ]] || fail "criterion 19 (i), first: $(ls "$B"): $out"
+! has_app || fail "criterion 4: the archive holds app"
+bk verify; ((st != 0)) && grep -qF "PROBLEM app: not archived, $O" <<<"$out" || fail "criterion 4: verify: exit $st: $out"
+[[ "$(fixes "$W")" == "app: $O, not used; backups leave it out, and $ND" ]] || fail "criterion 19 (i): the doctor: $(fixes "$W")"
+one "19 (i)"; [[ "$(count)" == 4 && "$(kept)" == "$(KL 2 app)" ]] || fail "criterion 19 (i), second: $(ls "$B"): $out"
+keepas after-i
+# 19 (iii). The row put right, then the row removed.
+app ""; one "19 (iii)"; [[ "$(count)" == 2 && -z "$(kept)" ]] && ! ls "$B" | grep '^ws-2026010[12]-0' && has_app || fail "criterion 19 (iii), put right: $(ls "$B"): $out"
+back after-i; rows0 "$W"; one "19 (iii)"; [[ "$(count)" == 2 && -z "$(kept)" ]] && ! ls "$B" | grep '^ws-2026010[12]-0' || fail "criterion 19 (iii), removed: $(ls "$B"): $out"
+# 19 (ii). Every other reason, and a folder that is not there.
+held() { one "19 (ii), $1"; [[ "$(count)" == 3 && "$(kept)" == "$(KL 1 app)" ]] && grep -qxF "  app: not archived, $2" <<<"$out" || fail "criterion 19 (ii), $1: $(ls "$B"): $out"; }
+ks; mv "$W/app" "$W/real"; ln -s real "$W/app"; held "a symlink" "$SL"
+ks; app app/.git; held "a .git part" "$G"
+ks; app "" .git/hooks/x; held "a local-only file" "$LF"
+ks; app "$R/a/none"; held "no folder" "$O"
+[[ "$(fixes "$W")" == "app: $O, not used; $ND" ]] || fail "criterion 19 (ii), no folder: the doctor: $(fixes "$W")"
+# 19 (iv). A row that is only missing holds nothing.
+ks; row "$W" gone - -; one "19 (iv)"; [[ "$(count)" == 2 && -z "$(kept)" ]] && ! ls "$B" | grep 20260101-0 || fail "criterion 19 (iv): $(ls "$B"): $out"
+# qa S1: a refused row followed by a good one; two refused rows, then only one put right.
+ks; app "$E"; mkr "$W/web"; row "$W" web - -; one S1; [[ "$(count)" == 3 && "$(kept)" == "$(KL 1 app)" ]] && ! grep -q 'web: not archived' <<<"$out" || fail "S1, a good row after it: $(ls "$B"): $out"
+row "$W" third - - "$R/a/none"; one S1; [[ "$(count)" == 4 && "$(kept)" == "$(KL 2 "app, third")" ]] || fail "S1, two refused: $(ls "$B"): $out"
+L drop "$W/repos.tsv" '/^app\t/'; git -C "$W" commit -qm one -- repos.tsv; one S1; [[ "$(count)" == 5 && "$(kept)" == "$(KL 3 third)" ]] || fail "S1, one put right: $(ls "$B"): $out"
+# qa S2: refused, with no more archives than the number to keep: no Kept line.
+ks; mv "$B/ws-20260101-000000.tar.gz.enc" "$R/"; app "$E"; one S2; [[ "$(count)" == 2 && -z "$(kept)" ]] && grep -qxF "  app: not archived, $O" <<<"$out" || fail "S2: $(ls "$B"): $out"
+# A backup folder that is not there yet, written with a trailing /, is that folder.
+bk create "$R/nb/"; ((st == 0)) && ls "$R/nb" | grep '^ws-' >/dev/null || fail "a new backup folder with a trailing /: $out"
+
+# 15 and 19 (v). The docs.
+t="$(awk '/^## /{on = /^## 0\.8\.7 /} on' "$KIT/CHANGELOG.md")"
+for x in "a .git part" symlinked "must sit next to its project" "no old backup is deleted" "at once"; do grep -F -- "$x" <<<"${t//\`/}" >/dev/null || fail "criterion 15 or 19 (v): CHANGELOG lacks: $x"; done
+for x in "a .git part" symlinked; do grep -qF -- "$x" "$KIT/docs/layouts.md" || fail "criterion 15: layouts.md lacks: $x"; done
+for f in layouts troubleshooting; do ! tr -d '`' < "$KIT/docs/$f.md" | grep -F 'or give it a .git' || fail "criterion 15: $f.md still offers a .git"; done
+for f in layouts troubleshooting commands agent-setup; do grep -qF "must sit next to its project" "$KIT/docs/$f.md" || fail "criterion 15: $f.md"; done
+for f in backups commands troubleshooting; do grep -qF "no old backup is deleted" "$KIT/docs/$f.md" && grep -qF "at once" "$KIT/docs/$f.md" || fail "criterion 19 (v), N1: $f.md"; done
+fa; wsrm "$W" || true; wsrm "$R/c/hq" || true
+export HOME="$oh" GIT_CONFIG_GLOBAL="$og"
   return 0   # a last "check && fail" line must not end the run
 }
 
