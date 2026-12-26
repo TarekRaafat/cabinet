@@ -2,7 +2,7 @@
 
 Each version says what changed and anything a workspace must do by hand after `npx cabinet update`, which prints these entries.
 
-## 0.8.7 - Unreleased
+## 0.8.7 - 26 Dec 2026
 
 - `cabinet spec run` no longer ends in a failure trace when `spec check` finds a problem in the spec: at the start it names the problem, and during the run it stops with `<spec> is no longer ready to build: <status>: <problems>`.
 - `cabinet handoff run` handles a plan review in the middle of a build: when the builder stops because the spec's plan needs one, architect reviews the plan and, on a PASS, the builder goes on, instead of the run stopping on a status line that names no commit. It stops when the spec is no longer ready to build by then.

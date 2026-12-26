@@ -574,7 +574,7 @@ In a terminal, `cabinet new` asks a few questions, each with a default you keep 
 roles: chief-of-staff product-manager architect qa security design-lead finance
 == Committed the new workspace as Ann Owner
 
-Created Acme at ~/dev/acme (slug acme, cabinet 0.8.6).
+Created Acme at ~/dev/acme (slug acme, cabinet 0.8.7).
 Next:
   - Fill the TBDs in AGENTS.md: what Acme is, its product rules, how to test, the repo rows.
   ...
@@ -650,7 +650,7 @@ All good. 3 note(s) below.
 == Product repos
   ok    product repos checked
 == Kit and roles
-  ok    cabinet 0.8.6
+  ok    cabinet 0.8.7
 ...
 ```
 
@@ -2729,7 +2729,7 @@ File: CHANGELOG.md
 
 Each version says what changed and anything a workspace must do by hand after `npx cabinet update`, which prints these entries.
 
-## 0.8.7 - Unreleased
+## 0.8.7 - 26 Dec 2026
 
 - `cabinet spec run` no longer ends in a failure trace when `spec check` finds a problem in the spec: at the start it names the problem, and during the run it stops with `<spec> is no longer ready to build: <status>: <problems>`.
 - `cabinet handoff run` handles a plan review in the middle of a build: when the builder stops because the spec's plan needs one, architect reviews the plan and, on a PASS, the builder goes on, instead of the run stopping on a status line that names no commit. It stops when the spec is no longer ready to build by then.
