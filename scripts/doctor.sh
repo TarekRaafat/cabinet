@@ -116,19 +116,19 @@ if latest="$(update_latest "$WS")" && [[ -n "$latest" ]]; then
   inw=""; [[ -z "$where" || "$where" == "$WS" ]] || inw=" (in $where)"
   [[ -z "$how" ]] || note kit.newer "cabinet $latest is out; this workspace runs $kv. Run$inw: $how"
 fi
-# One node hashes the whole manifest (delete-plan kit, the call update uses: a shasum for each file was
-# the doctor's slowest check), then the files the manifest names that are not here, in its order.
-edited="" st=0
-out="$(node "$LIBJS" delete-plan kit "$WS" - --dry-run 2>/dev/null)" || st=$?
-if ((st == 0 || st == 3)); then
-  edited="$(printf '%s\n' "$out" | awk -F '\t' '$1 == "keep" { printf "%s%s", s, $3; s = " " }')"
-  while read -r _ p; do
-    case "${p:-}" in CABINET.md|bin/?*|.cabinet/rules/?*|.cabinet/roles/?*|.cabinet/guardrails/?*) ;; *) continue ;; esac   # the kit's paths only, as delete-plan kit
-    [[ "/$p/" != */../* && ! -f "$WS/$p" ]] && edited+="${edited:+ }$p (missing)"
-  done < <(cat "$K/manifest" 2>/dev/null)
-else edited="(could not read them)"; fi
+# The check a scheduled run makes first (lib.js kit-check): against this machine's record of the kit files, or the
+# manifest while there is none, which a commit can change, so scheduled runs are then refused.
+st=0 list="$(node "$LIBJS" kit-record "$LOGROOT" "$WS" 2>/dev/null || true)" norec=""
+if [[ ! -s "$list" ]]; then
+  list="$K/manifest"
+  for pl in "$SCHED_DIR"/ai.cabinet.*"$SCHED_EXT"; do [[ -f "$pl" ]] && mine "$pl" && norec=1 && break; done
+fi
+edited="$(node "$LIBJS" kit-check "$list" "$WS" 2>/dev/null)" || st=$?
+((st < 2)) || edited="(could not read them)"
 [[ -f "$LIBJS" ]] || edited="bin/lib.js (missing)"   # the hashing lives in lib.js, so its own absence is named here
-[[ -n "$edited" ]] && bad kit.unedited "kit files edited here (an update will refuse them; move the change to a project file or into the kit): $edited" || ok kit.unedited "kit files unedited"
+[[ -z "$edited" ]] || bad kit.unedited "kit files edited here (an update will refuse them; move the change to a project file or into the kit): $edited"
+[[ -z "$norec" ]] || bad kit.unedited "no record of the kit files on this machine, so scheduled runs are refused (run cabinet update)"
+[[ -n "$edited$norec" ]] || ok kit.unedited "kit files unedited"
 [[ -L "$WS/CLAUDE.md" ]] && ok kit.claude-link "CLAUDE.md links to AGENTS.md" || bad kit.claude-link "workspace CLAUDE.md link missing (run bin/bootstrap.sh)"
 [[ -f "$WS/HANDOFFS.md" ]] && ok kit.handoffs-file "HANDOFFS.md present" || bad kit.handoffs-file "HANDOFFS.md missing"
 # A role the owner added (cabinet role add) works only once an agent has drafted it. A whole role
@@ -756,6 +756,20 @@ fi
 if [[ "$SCHEDULER" == none ]]; then
   grep -qs '^WHEN="\{0,1\}[^"]' "$WS"/jobs/*.job && bad schedules.scheduler "no scheduler on this machine (a running systemd user session, or cron), so no job runs on its own: install cron, then run bin/bootstrap.sh"
 else
+  # sched_old <schedule file>: why its runs are not checked, or are all refused, and what to do; 1 when neither.
+  sched_old() {
+    local k l long; l="$(sched_label "$1")"
+    if k="$(sched_kit "$1")"; then
+      [[ ! -f "$k/scripts/lib.js" ]] || return 1
+      echo "$l is refused on every run: ${k:+the cabinet it names, $k, is gone, so }there is no installed cabinet to check the kit files (npm i -g @tarekraafat/cabinet, then cabinet bootstrap)"; return 0
+    fi
+    local -a a; a=()
+    while IFS= read -r -d '' k; do a+=("$k"); done < <(sched_get "$1" command | json -r '$.join("\0") + "\0"' 2>/dev/null)
+    installed_kit || true; JOB_PATH="$(job_path)"
+    if ((${#a[@]} >= 3)) && long="$(cron_long "$(job_sched "${l#"$LABEL."}" "$(sched_get "$1" when)" "${a[0]}" "${a[1]}" "${a[2]}")")"; then
+      echo "$l starts the workspace's own script, so its kit files are not checked first, and cabinet bootstrap cannot replace it: the new command is $long characters and cron takes $CRON_MAX (shorten the workspace's folder path)"
+    else echo "$l starts the workspace's own script, so its kit files are not checked first (run bin/bootstrap.sh)"; fi
+  }
   for jf in "$WS"/jobs/*.job; do
     [[ -f "$jf" && "$CABINET_SCHEDULES" != off ]] || continue
     j="$(basename "$jf" .job)"
@@ -768,8 +782,11 @@ else
     elif [[ ! -f "$pl" ]]; then bad schedules.job "$LABEL.$j not scheduled (run bin/bootstrap.sh)"
     elif ! mine "$pl"; then bad schedules.job-owner "$LABEL.$j runs another workspace: give this one its own slug (cabinet config --slug)"
     elif ! sched_loaded "$LABEL.$j"; then bad schedules.job-loaded "$LABEL.$j is written but not loaded by $SCHEDULER (run bin/bootstrap.sh)"
+    elif m="$(sched_old "$pl")"; then bad schedules.job "$m"
     else ok schedules.job "$LABEL.$j scheduled ($(when_human "$WHEN"))"; fi
   done
+  pl="$(sched_file "$LABEL.backup")"
+  [[ -f "$pl" ]] && mine "$pl" && m="$(sched_old "$pl")" && bad schedules.job "$m"
   # A schedule that runs this workspace under another name is left over from an old slug.
   for live in "$SCHED_DIR"/ai.cabinet.*"$SCHED_EXT"; do
     [[ -f "$live" ]] || continue

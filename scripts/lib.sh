@@ -859,13 +859,66 @@ mine() { [[ "$(sched_ws "$1")" == "$WS" ]]; }
 
 # PATH for scheduled jobs: the usual places plus wherever this machine keeps the
 # runner, node (for tools that are node scripts) and the kit's own tools.
+# Never a folder of the workspace, its project or another project's node_modules, even when it comes first on
+# this PATH (npx puts one there): a commit could place a node in it, which would run before the check of the
+# kit files. The next folder on PATH that holds the program is taken.
 job_path() {
-  local p="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" t d
-  local runner; runner="$(runner_prog)"
-  for t in "$runner" node git openssl; do
-    d="$(command -v "$t" 2>/dev/null)" || continue
-    [[ "$d" == /* ]] || continue
-    d="$(dirname "$d")"; [[ ":$p:" == *":$d:"* ]] || p="$d:$p"
+  local p="" t d root; root="$(projects_root)"
+  safe_dir() { kit_outside "$1" "$root" && ! project_copy "$(abspath "$1")/x" >/dev/null; }
+  for d in "$HOME/.local/bin" "$HOME/.bun/bin" /opt/homebrew/bin /usr/local/bin /usr/bin /bin; do
+    safe_dir "$d" && p+="${p:+:}$d"
+  done
+  for t in "$(runner_prog)" node git openssl; do
+    [[ -n "$t" ]] || continue
+    while IFS= read -r d; do
+      [[ "$d" == /* ]] && d="$(dirname "$d")" && safe_dir "$d" || continue
+      [[ ":$p:" == *":$d:"* ]] || p="$d:$p"
+      break
+    done < <(type -aP "$t" 2>/dev/null)
   done
   printf '%s' "$p"
+}
+
+# The installed kit, which checks the workspace's kit files before a scheduled run (SCHED_LINE, platform.sh).
+# kit_outside <folder> [<projects folder>]: true when it is not in the workspace nor in its projects folder.
+kit_outside() {
+  local r="${2-$(projects_root)}"
+  ! within "$1" "$WS" && { [[ -z "$r" ]] || ! within "$1" "$r"; }
+}
+# kit_why <kit's folder, resolved>: why a schedule cannot use this kit, or 1 when it can.
+kit_why() {
+  local p
+  if ! kit_outside "$1"; then echo "inside this workspace or its project"
+  elif p="$(project_copy "$1")"; then echo "pinned in the project $p"
+  elif [[ "$1/" == */_npx/* ]]; then echo "in npx's cache, which npm clears"
+  elif ! grep -qF '"kit-check"' "$1/scripts/lib.js" 2>/dev/null; then echo "too old to check the kit files"
+  else return 1; fi
+}
+# installed_kit [<version>]: finds the package of the cabinet command: the copy that was called (CABINET_KIT, set
+# by bin/cabinet), then each cabinet on PATH, links followed; with a version, only a kit of exactly that one.
+# Sets KIT_FOUND, or returns 1; KIT_SKIPPED holds a line for each kit passed over, and why.
+KIT_FOUND="" KIT_SKIPPED=""
+installed_kit() {
+  local c k why seen=$'\n'
+  KIT_FOUND="" KIT_SKIPPED=""
+  while IFS= read -r c; do
+    [[ -n "$c" ]] && k="$(cd "$(dirname "$(readlink -f "$c" 2>/dev/null || echo "$c")")/.." 2>/dev/null && pwd -P)" || continue
+    [[ -f "$k/scripts/lib.js" && -f "$k/core/kit-files" && "$seen" != *$'\n'"$k"$'\n'* ]] || continue   # a version manager's wrapper is no kit
+    seen+="$k"$'\n'
+    if why="$(kit_why "$k")"; then KIT_SKIPPED+="  not used: the cabinet in $k is $why"$'\n'; continue; fi
+    [[ -z "${1:-}" || "$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$k/package.json" 2>/dev/null)" == "$1" ]] || continue
+    KIT_FOUND="$k"; return 0
+  done < <([[ -z "${CABINET_KIT:-}" ]] || printf '%s\n' "$CABINET_KIT/bin/cabinet"; type -aP cabinet 2>/dev/null)
+  return 1
+}
+# record_kit <kit that was called> <version>: the kit that may write this machine's record of the kit files: that
+# one, unless a project pins it; then an installed one of the same version. Prints its folder, or returns 1.
+record_kit() {
+  if kit_outside "$1" && ! project_copy "$1" >/dev/null; then printf '%s' "$1"
+  else installed_kit "$2" && printf '%s' "$KIT_FOUND"; fi
+}
+# job_sched <name> <when> <script> <verb> <argument>: a schedule's file as bootstrap writes it, with the kit in
+# KIT_FOUND (empty: every run says there is none) and JOB_PATH; 1 when <when> is not a schedule time.
+job_sched() {
+  sched_render "$LABEL.$1" "$2" "$LOGDIR/$1.log" "$JOB_PATH" /bin/sh -c "$SCHED_LINE" "$1" "$KIT_FOUND" "$(node "$LIBJS" kit-record "$LOGROOT" "$WS")" "$3" "$4" "$5"
 }

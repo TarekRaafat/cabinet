@@ -14,6 +14,7 @@ set -euo pipefail
 KIT="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/.." && pwd)"
 LIBJS="$KIT/scripts/lib.js"   # the kit's JavaScript, run with node (AGENTS.md, rule 3)
 VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$KIT/package.json")"   # read before node is checked (below)
+export CABINET_KIT="$KIT"   # the copy that was called: bootstrap looks for the installed kit there first (installed_kit, lib.sh)
 KIT_FORMAT=1   # the format of a workspace's kit-managed state this kit writes (.cabinet/format; none is 0)
 source "$KIT/scripts/when.sh"   # when_norm, when_calendar, when_human: the same parser the workspace scripts use
 source "$KIT/scripts/platform.sh"   # this machine: logs, dates, the passphrase, schedules
@@ -279,6 +280,21 @@ state_ok() {
 # put_line <file> <text>: writes through <file>.cabinet-new and a rename, so a link at <file> is
 # replaced, never followed.
 put_line() { rm -f "$1.cabinet-new" && printf '%s\n' "$2" > "$1.cabinet-new" && mv -f "$1.cabinet-new" "$1"; }
+
+# kit_record <ws>: write this machine's record of the workspace's kit files, just placed, which scheduled runs
+# check them against (lib.js kit-record). A copy a project pins never writes it, since a commit can change that
+# copy: an installed kit of the same version does, from its own files. With none, KIT_TODO is what to run,
+# unless the record there already fits. Returns 1 when the record could not be written.
+KIT_TODO=""
+kit_record() {
+  local k v="$VERSION"
+  if k="$(bash -c 'source "$1/bin/lib.sh" && record_kit "$2" "$3"' _ "$1" "$(cd "$KIT" && pwd -P)" "$VERSION")"; then
+    node "$k/scripts/lib.js" kit-record "$LOGROOT" "$1" "$k"; return
+  fi
+  node "$LIBJS" kit-check "$(node "$LIBJS" kit-record "$LOGROOT" "$1")" "$1" >/dev/null 2>&1 && return 0
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=latest
+  KIT_TODO="Scheduled runs of this workspace are refused on this machine until an installed cabinet of this version has recorded its kit files (a copy pinned in a project cannot). Run: npm i -g @tarekraafat/cabinet@$v && cabinet update"
+}
 
 RUNNERS="claude codex antigravity qwen grok opencode cursor"   # built in; "custom" runs a command
 TIERS="light standard strong"   # cabinet config --tier (lib.sh has the same)
@@ -914,6 +930,7 @@ setup() {
   else echo "== Not committed: no owner name and email yet (cabinet config --owner ... --email ..., then commit)"; fi
   SETUP_WS=""   # finished: nothing to clean up
   claim_slug "$slug" "$ws"
+  kit_record "$ws" || KIT_TODO="Scheduled runs are refused until this machine has a record of the kit files. Run: cabinet update"
 
   # The version pin: a devDependency in the project's package.json (inside), or in the
   # workspace's own (placed from the template). Written with npm's own editor, no network.
@@ -953,6 +970,7 @@ setup() {
   echo "  - cabinet next shows what is left, at any time, from anywhere in $ws."
   if ((pinned)); then echo "Updates: npm update, then npx cabinet update (in $pinat)."
   else echo "Updates: npm i -g @tarekraafat/cabinet@latest, then cabinet update."; fi
+  [[ -z "$KIT_TODO" ]] || echo "$KIT_TODO"
 }
 
 # Change a workspace's settings after setup: the same questions, with its current
@@ -2054,12 +2072,14 @@ digest_schedule_line() {
 # digest_schedule <when>|off <file> <notify>: install, replace or remove this machine's digest schedule.
 # <when>: a schedule time (bin/when.sh): "8 AM" every day, or "mon 8 AM", "sun,mon,tue,wed,thu 8 AM".
 digest_schedule() {
-  local when=$1 file=$2 notify=$3 pl; pl="$(sched_file "$DIGEST_LABEL")"
+  local when=$1 file=$2 notify=$3 pl pinned; pl="$(sched_file "$DIGEST_LABEL")"
   if [[ "$(printf %s "$when" | tr '[:upper:]' '[:lower:]')" == off ]]; then
     [[ -f "$pl" ]] || { echo "The digest is not scheduled."; return 0; }
     sched_unload "$DIGEST_LABEL"
     echo "Stopped the scheduled digest. Its last file stays where it is."; return 0
   fi
+  # The schedule starts this copy itself, unattended: never one a commit can change.
+  pinned="$(project_copy "$(cd "$KIT" && pwd -P)")" && die "this cabinet is the copy pinned in the project $pinned, which a commit can change, so a schedule never runs it: npm i -g @tarekraafat/cabinet, then cabinet digest --schedule again"
   [[ "$SCHEDULER" != none ]] || die "no scheduler on this machine (a running systemd user session, or cron): install cron, or run cabinet digest --write <file> by hand"
   when_norm "$when" >/dev/null \
     || die "the digest time must be a time like \"8 AM\" for every day, or days and a time like \"fri 10 AM\" or \"sun,mon,tue,wed,thu 8 AM\" (day names in full work too)"
@@ -2157,7 +2177,7 @@ cmd_list() {
       print (row == 1 && z != "" ? "  " d substr(l, 3) z : l) } }' < <(term_text < "$tmp/table")
   ((newer)) && echo "* not the installed kit ($VERSION): cabinet update in that workspace (after npm update there)."
   for slug in $gone; do
-    echo "Folder gone for $slug: if it moved, run cabinet bootstrap in its new place; if it is deleted, free the slug with: rm -r $LOGROOT_SHOWN/$slug"
+    echo "Folder gone for $slug: if it moved, run cabinet update, then cabinet bootstrap in its new place; if it is deleted, free the slug with: rm -r $LOGROOT_SHOWN/$slug"
   done
   echo "Details: cabinet next (or cabinet doctor) inside a workspace."
   return 0
@@ -2228,6 +2248,7 @@ cmd_remove() {
     [[ "$ex" == /* ]] || ex="$host/$ex"
   fi
   logs="$LOGROOT/$slug"
+  local rec; rec="$(node "$LIBJS" kit-record "$LOGROOT" "$ws")"   # this machine's record of the kit files
 
   # Work found nowhere else is never deleted (lib.js delete-plan, kit rule 5): checked before anything is
   # shown, the --force question included. Inside a project, only the workspace folder's own paths count.
@@ -2247,6 +2268,7 @@ cmd_remove() {
   for f in "$SCHED_DIR/ai.cabinet.$slug".*"$SCHED_EXT"; do [[ -f "$f" && "$(sched_ws "$f")" == "$ws" ]] && scheds+=("$(sched_label "$f")"); done
   ((${#scheds[@]})) && printf '  - stop and delete the schedule %s\n' "${scheds[@]}" || echo "  - no schedules to stop"
   [[ -f "$logs/workspace" && "$(cat "$logs/workspace")" == "$ws" ]] && echo "  - delete the log folder $logs (frees the slug)"
+  [[ -f "$rec" ]] && echo "  - delete this machine's record of its kit files ($rec)"
   if ((delkey)); then echo "  - delete the backup passphrase from the $PASS_STORE (cabinet.$slug.backup); archives stay"
   else echo "  - keep the backup passphrase (cabinet.$slug.backup) and any archives (--delete-key removes the key)"; fi
   if [[ -n "$host" && "$vis" == private ]]; then
@@ -2270,6 +2292,7 @@ cmd_remove() {
     sched_unload "$f"; echo "  stopped $f"
   done
   if [[ -f "$logs/workspace" && "$(cat "$logs/workspace")" == "$ws" ]]; then rm -rf "$logs"; echo "  deleted $logs"; fi
+  if [[ -f "$rec" ]]; then rm -f "$rec"; echo "  deleted $rec"; fi
   if ((delkey)); then pass_del "cabinet.$slug.backup" && echo "  deleted cabinet.$slug.backup from the $PASS_STORE" || echo "  no cabinet.$slug.backup in the $PASS_STORE"; fi
   if [[ -n "$host" ]]; then
     # Only what setup wrote: the section that names cabinet/CABINET.md, and generated role files.
@@ -2509,9 +2532,11 @@ cmd_update() {
   local hd="== "; [[ -z "$S_B" ]] || hd=""   # styled: headings bold, without "== "
   echo "$hd${S_B}cabinet $oldt -> $VERSION in $ws${S_Z}"
   # The order (ADR-009 section 4): one delete-plan call reads the workspace's format (a newer one is
-  # refused; an older one is brought up to KIT_FORMAT there), checks every kit file, and only then writes
-  # them, each through a new file and a rename, then the manifest; a refusal changes nothing. Then the
-  # roles and the manual are rebuilt, and the format and the version are written last, so a failure after
+  # refused; an older one is brought up to KIT_FORMAT there) and version (newer than this kit's: refused, so old
+  # files are never put back; --force asks), checks every kit file, and only then writes them, each through a
+  # new file and a rename, then the manifest; a refusal changes nothing. Then this machine's record of the kit
+  # files is written (kit_record), the roles and the manual are rebuilt, and the format and the version are
+  # written last, so a failure after
   # the copy leaves the old version and a second run finishes it.
   local fa=() st=0
   ((force)) && fa+=(--force)
@@ -2526,11 +2551,12 @@ cmd_update() {
   fi
   ((st == 0)) || exit 1
   half() { echo "$ERR_TAG $1 failed, so the version stays $oldt: half updated: run cabinet update again" >&2; exit 1; }
+  kit_record "$ws" || half "writing this machine's record of the kit files"
   "$ws/bin/role.sh" build || half "bin/role.sh build"
   [[ ! -f "$ws/OPERATIONS.md" ]] || "$ws/bin/manual.sh" build >/dev/null || half "bin/manual.sh build"
   put_line "$ws/.cabinet/format" "$KIT_FORMAT" || half "writing .cabinet/format"
   put_line "$ws/.cabinet/version" "$VERSION" || half "writing .cabinet/version"
-  if [[ "$old" != "$VERSION" ]]; then
+  if [[ "$old" != "$VERSION" ]] && ! node "$LIBJS" version-newer "$old" "$VERSION"; then
     echo
     echo "$hd${S_B}What changed since $oldt${S_Z}"
     changelog "$old" | changelog_show
@@ -2565,6 +2591,7 @@ cmd_update() {
   if [[ -f "$ws/../package.json" && ! -f "$ws/package.json" ]] && grep -q '@tarekraafat/cabinet' "$ws/../package.json" 2>/dev/null; then
     echo "The pin lives in the project: commit its package.json and lockfile there."
   fi
+  [[ -z "$KIT_TODO" ]] || echo "$KIT_TODO"
 }
 
 cmd_status() {

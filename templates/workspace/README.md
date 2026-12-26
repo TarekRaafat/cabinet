@@ -14,7 +14,9 @@ This repo is private and tracks only its own files. Each product repo has its ow
 
 ```sh
 git clone <this repo> @@SLUG@@ && cd @@SLUG@@
-bin/bootstrap.sh --dry-run
-bin/bootstrap.sh
-bin/doctor.sh
+npm i -g @tarekraafat/cabinet     # scheduled runs are checked by the installed cabinet
+cabinet update                    # and refused on a machine where this has not run
+cabinet bootstrap --dry-run
+cabinet bootstrap
+cabinet doctor
 ```

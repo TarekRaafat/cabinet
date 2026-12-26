@@ -32,8 +32,8 @@ backup() {
 # moving the workspace alone would break that. Move the project with it by hand.
 [[ -z "$LAYOUT_NOTE" ]] || die "$LAYOUT_NOTE. Put back the project's .git, or the folder name cabinet, then move the whole project folder; if this workspace is in no project, set CABINET_LAYOUT to \"new\" in cabinet.env, then run the move again"
 case "$CABINET_LAYOUT" in
-  inside) die "this workspace is cabinet/ inside a project: move the whole project folder instead, then run cabinet/bin/bootstrap.sh" ;;
-  beside) die "this workspace points at a project beside it (repos.tsv): move both by hand, fix the path in repos.tsv, then run bin/bootstrap.sh" ;;
+  inside) die "this workspace is cabinet/ inside a project: move the whole project folder instead, then run cabinet update and cabinet bootstrap in it" ;;
+  beside) die "this workspace points at a project beside it (repos.tsv): move both by hand, fix the path in repos.tsv, then run cabinet update and cabinet bootstrap" ;;
 esac
 # leaves <path>: true when a relative repos.tsv path climbs out of the workspace (a .. past its top),
 # which would name a folder that is not there once the workspace moves.
@@ -76,12 +76,16 @@ done
 cands=("$OLD")
 while IFS= read -r -d '' sub; do cands+=("$sub"); done < <(find "$OLD" -mindepth 1 -maxdepth 3 -type d \( -name .git -o -name node_modules \) -prune -o -type d -print0 2>/dev/null)
 
+rec="$(node "$LIBJS" kit-record "$LOGROOT" "$OLD")"
 echo "== Move $OLD -> $NEW"
 run mv "$OLD" "$NEW"
 # From here the old folder is gone: node reads lib.js at the new path (a dry run keeps the old one, still there),
 # and a move that stops for any reason says where the folder is and that its schedules are stopped.
 if ! ((DRY)); then
   LIBJS="$NEW/bin/lib.js"
+  # This machine's record of the kit files is named by the workspace's path: carried as it is, never made again
+  # from the workspace's own files.
+  [[ ! -f "$rec" ]] || mv -f "$rec" "$(node "$LIBJS" kit-record "$LOGROOT" "$NEW")"
   trap 'if (($?)); then echo "stop: the folder has already moved to $NEW, and its schedules are stopped: run $NEW/bin/bootstrap.sh once the problem above is fixed" >&2; fi' EXIT
 fi
 

@@ -61,6 +61,25 @@ within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" |
 # its word alone could point Cabinet at any folder that holds the workspace. lib.sh and bin/cabinet read an
 # inside that fails this as new.
 inside_ok() { [[ "${1##*/}" == [Cc][Aa][Bb][Ii][Nn][Ee][Tt] && -e "${1%/*}/.git" ]]; }
+# project_copy <kit folder, resolved>: true when the kit is one a project pins, which a commit to that project
+# can change: a folder that holds one of the node_modules in its path (each is looked at: pnpm keeps the copy
+# two deep) has a package.json, and a .git (a folder or a file) is there or above it. It looks for the .git and
+# never asks git, which refuses to answer in a folder another user owns. A global node_modules has no
+# package.json beside it (npm, nvm, Homebrew). Prints the project's folder.
+project_copy() {
+  local p="$1" h
+  while [[ "$p" == */node_modules/* ]]; do
+    p="${p%/node_modules/*}"
+    [[ -f "$p/package.json" ]] || continue
+    h="$p"
+    while :; do
+      [[ ! -e "$h/.git" ]] || { printf '%s' "$p"; return 0; }
+      [[ -n "$h" ]] || break
+      h="${h%/*}"
+    done
+  done
+  return 1
+}
 # term_text: text from a workspace or project file on stdin, made safe to print: when stdout was a
 # terminal as this file was sourced (with color or without), each C0 control but tab and newline, DEL, and each C1 control (U+0080 to U+009F, as UTF-8;
 # never a raw byte, so UTF-8 text is unchanged) becomes '?', so it cannot move the cursor, clear the
@@ -224,6 +243,26 @@ sched_render() {
   fi
 }
 
+# What a workspace's schedule starts: never a file of the workspace, which a commit can change, but this line,
+# the same text in every schedule, run as
+#   /bin/sh -c "$SCHED_LINE" <name> <installed kit's folder> <record> <ws>/bin/<script>.sh <verb> <argument>
+# It has the installed kit compare the workspace's kit files with this machine's record of them (lib.js
+# kit-check), and only then runs the script. Every value is an argument, so none is read as code. Schedules
+# already installed hold this text and those arguments: with kit-check's arguments and the record's place and
+# format they are one contract, changed only with a new schedule form that bootstrap and the doctor tell apart.
+SCHED_LINE='[ -f "$1/scripts/lib.js" ]||{ echo "$0: not run: no installed cabinet to check the kit files against (run npm i -g @tarekraafat/cabinet at a terminal, then cabinet bootstrap)";exit 1;};node "$1/scripts/lib.js" kit-check "$2" "$3" "$0"||exit 1;shift 2;exec "$@"'
+# sched_kit <file>: the installed kit's folder a schedule of that form names (empty when it has none); 1 for any
+# other form, such as the one before 0.8.7, which starts the workspace's own script.
+sched_kit() { local k; k="$(sched_get "$1" command | json -e -r '$[0] == "/bin/sh" && $[1] == "-c" ? $[4] : null' 2>/dev/null)" || return 1; printf '%s' "$k"; }
+# cron_long <a schedule's text, as sched_render gives it>: under cron, true when its command is longer than cron
+# takes, and prints the length. Counted in bytes, without the time fields: Debian's cron runs 998, and crontab
+# refuses the whole table for one of 999, every other schedule in it too.
+CRON_MAX=998
+cron_long() {
+  local LC_ALL=C c; [[ "$SCHEDULER" == cron ]] || return 1
+  c="${1##*$'\n'}"; c="${c#* * * * * }"
+  ((${#c} > CRON_MAX)) && printf '%s' "${#c}"
+}
 # sched_get <file> when|path|command: what a schedule runs (command as a JSON array).
 sched_get() {
   if [[ "$SCHEDULER" == launchd ]]; then
@@ -241,8 +280,8 @@ sched_ws() {
     p="$(sed -n 's#.*<string>\(.*\)/bin/[a-z]*\.sh</string>.*#\1#p' "$1" 2>/dev/null | sed -n 1p)"
     p="${p//&lt;/<}"; p="${p//&gt;/>}"; p="${p//&amp;/&}"
   else
-    p="$(sched_get "$1" command | json -r '$[0]' 2>/dev/null)"
-    [[ "$p" == */bin/*.sh ]] && p="${p%/bin/*}" || p=""
+    p="$(sched_get "$1" command | json -r '$.find((a) => /\/bin\/[a-z]*\.sh$/.test(a)) ?? ""' 2>/dev/null)"
+    p="${p%/bin/*}"
   fi
   printf '%s' "$p"
 }

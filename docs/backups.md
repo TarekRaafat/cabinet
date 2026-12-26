@@ -36,7 +36,8 @@ After cabinet config --slug, keep the old key (cabinet.<old slug>.backup) while 
 
 ```sh
 bin/backup.sh restore <archive> [folder] [--force]   # folder: where the workspace goes (default: this workspace)
-bin/bootstrap.sh                      # then guardrails, links and schedules
+cabinet update                        # on a new machine: scheduled runs are refused until it has run there
+cabinet bootstrap                     # then guardrails, links and schedules
 bin/doctor.sh
 ```
 

@@ -199,6 +199,7 @@ Cabinet works the same on both. Only where it keeps things on the machine differ
 |---|---|---|
 | Schedules | launchd: `~/Library/LaunchAgents/ai.cabinet.<slug>.<job>.plist` | systemd user timers: `~/.config/systemd/user/ai.cabinet.<slug>.<job>.service` and `.timer`. On a machine that did not boot with systemd (many containers, older WSL): cron, as one block Cabinet writes into your crontab from `~/.config/cabinet/cron/`, keeping every line of your own. |
 | Log folder | `~/Library/Logs/cabinet/<slug>/` | `~/.local/state/cabinet/<slug>/` (under `$XDG_STATE_HOME` when set) |
+| Record of the kit files, one per workspace ([what checks it](guardrails.md#what-a-shared-workspaces-files-can-do)) | `~/Library/Logs/cabinet/kit_files/` | `~/.local/state/cabinet/kit_files/` |
 | Backup passphrase | the login keychain | the secret store, through `secret-tool` (`libsecret-tools` on Debian and Ubuntu); with cron, a file only you can read: `~/.config/cabinet/passphrases/cabinet.<slug>.backup` |
 | Notifications | Notification Center | `notify-send` |
 

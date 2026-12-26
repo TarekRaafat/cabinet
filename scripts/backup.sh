@@ -79,7 +79,8 @@ payload_id() {
 #
 #   bin/backup.sh restore <archive.tar.gz.enc> [workspace-dir] [--force]
 #
-# Passphrase as in backup.sh. Then run bin/bootstrap.sh and bin/doctor.sh.
+# Passphrase as in backup.sh. Then run cabinet update (scheduled runs need its record of the kit files on this
+# machine), bin/bootstrap.sh and bin/doctor.sh.
 # Needs no cabinet.env: it may run before the workspace exists.
 b_restore() {
 source "$(dirname "$0")/platform.sh"   # pass_get, human_stamp, term_text
@@ -376,7 +377,7 @@ if [[ -d "$src/claude" ]]; then
   if [[ -f "$src/claude/settings.json" && ! -f "$HOME/.claude/settings.json" ]]; then mkdir -p "$HOME/.claude"; cp -p "$src/claude/settings.json" "$HOME/.claude/settings.json"; echo "  Claude settings restored"; fi
 fi
 
-echo "Done. Next: bin/bootstrap.sh (guardrails, links, schedules), then bin/doctor.sh."
+echo "Done. Next: cabinet update (scheduled runs are refused on a machine where it has not run), bin/bootstrap.sh (guardrails, links, schedules), then bin/doctor.sh."
 }
 # Restore needs no cabinet.env: it may run on a new machine, before the workspace exists.
 if [[ "${1:-}" == restore ]]; then shift; b_restore "$@"; exit 0; fi

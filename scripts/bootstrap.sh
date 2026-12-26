@@ -528,17 +528,37 @@ fi
 # Days and times: when_norm and the scheduler's own form (bin/when.sh), shared with the doctor and the digest.
 JOB_PATH="$(job_path)"
 wanted=" "
+# The installed kit, looked for once, with the first schedule: each run has it check the kit files first. With
+# none, the schedules are still written, and each run says so in its log and runs nothing.
+kit_looked=0
+find_kit() {
+  ((kit_looked == 0)) || return 0; kit_looked=1
+  if ! installed_kit; then
+    printf '%s' "$KIT_SKIPPED"
+    echo "  no installed cabinet to check the kit files with, so scheduled runs are refused until you run this and then cabinet bootstrap: npm i -g @tarekraafat/cabinet"
+    failures=1
+  elif [[ "$KIT_FOUND" != */node_modules/* ]]; then
+    local h="$KIT_FOUND"
+    while [[ -n "$h" && ! -e "$h/.git" ]]; do h="${h%/*}"; done
+    [[ ! -e "$h/.git" ]] || echo "  scheduled runs are checked by the kit in $KIT_FOUND, a git checkout, so a commit there changes the check: npm i -g @tarekraafat/cabinet installs one that no commit changes"
+  fi
+  [[ -s "$(node "$LIBJS" kit-record "$LOGROOT" "$WS")" ]] || echo "  this machine has no record of the kit files, so scheduled runs are refused until you run cabinet update"
+}
 # Install, replace or keep one schedule, so an edited WHEN or backup time takes effect.
 schedule() {  # schedule <name> <program> <verb> <arg> <when>
   local name=$1 label="$LABEL.$1" live new
   live="$(sched_file "$label")"
   wanted+="$name "   # wanted even when its WHEN is wrong, so a typo never removes a working schedule
-  local when=$5
-  if ! new="$(sched_render "$label" "$when" "$LOGDIR/$name.log" "$JOB_PATH" "$2" "$3" "$4")"; then
+  local when=$5 long
+  find_kit
+  if ! new="$(job_sched "$name" "$when" "$2" "$3" "$4")"; then
     echo "  $label: bad schedule '$when' (use a time like 7 AM for every day, or days and a time like fri 4 PM or sun,mon,tue,wed,thu 8 AM); the current one, if any, is kept"; failures=1; return 0
   fi
   if [[ -f "$live" ]] && ! mine "$live"; then
     echo "  $label already runs another workspace, left as is: give this one its own slug (cabinet config --slug)"; failures=1; return 0
+  fi
+  if long="$(cron_long "$new")"; then
+    echo "  $label: its command is $long characters and cron takes $CRON_MAX, so it is not scheduled$( [[ ! -f "$live" ]] || { echo "; the current schedule is kept"; sched_kit "$live" >/dev/null || echo ", and it still runs without the check of the kit files"; } | tr -d '\n'). Shorten the workspace's folder path, or run cabinet bootstrap from a shell with a shorter PATH"; failures=1; return 0
   fi
   [[ -f "$live" && "$(cat "$live")" == "$new" ]] && sched_loaded "$label" && return 0
   local verb=install past=installed; [[ -f "$live" ]] && verb=update past=updated

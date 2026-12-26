@@ -3,7 +3,7 @@
 //
 //   node lib.js <command> <args>...    (the scripts call it through js() in lib.sh)
 //
-// Commands: settings, mcp-config, mcp-list, runs, approval-id, show-command, ws-facts, delete-plan, verdict-origin, hard-write, handoff-entry, handoff-archive, handoff-rows, owner-case, readiness, build-commits, push-check, model-check, version-newer, release-latest, version-check, latest-write, spec-check, spec-released, spec-record, manual, inside-file, json, changelog-render, and the line edits and helpers below.
+// Commands: settings, mcp-config, mcp-list, runs, approval-id, show-command, ws-facts, delete-plan, kit-map, kit-record, kit-check, verdict-origin, hard-write, handoff-entry, handoff-archive, handoff-rows, owner-case, readiness, build-commits, push-check, model-check, version-newer, release-latest, version-check, latest-write, spec-check, spec-released, spec-record, manual, inside-file, json, changelog-render, and the line edits and helpers below.
 "use strict";
 // Node 18 or newer (package.json, engines): an older Node cannot run the scripts' expressions, so
 // say so plainly instead of failing on a syntax error. CABINET_TEST_NODE_VERSION stands in for the
@@ -1622,17 +1622,20 @@ function kitList(kit) {
 }
 const kitMap = (kit) => put(1, kitList(kit).map((x) => x.join(" ") + "\n").join(""));
 
-// The kit source (ADR-009 section 4, ADR-010 C7 and C8): every kit file update, setup or the doctor would
+// The kit source (ADR-009 section 4, ADR-010 C7 and C8): every kit file update or setup would
 // add, replace or remove in <ws>, classed before anything is written. ok: missing, the kit's bytes already,
 // or unedited since the manifest; keep: edited (differs from its manifest line), not-kit (there, but the
 // kit never placed it, or a link or under a linked folder), file-in-way, folder-in-way. A file that left the
 // kit is removed when unedited, else it stays and leaves the manifest (not a refusal). Then, unless refused
 // or --dry-run, each file is written to <path>.cabinet-new beside it and renamed over the old (a new inode,
 // so a running script keeps the one it opened), then the manifest the same way. A manifest path that is
-// absolute or holds .. is never acted on. kit "-": the doctor's form, the manifest only: each file there
-// that differs from its line, or is a link or under a linked folder (missing files are the doctor's own
-// check), no format check.
+// absolute or holds .. is never acted on. A kit older than the workspace's version changes nothing, so it
+// never puts old files back over a teammate's update; --force goes on, and always asks.
 const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+// The paths the kit places (kitList's namespaces), and the only ones read from a manifest or a record.
+const kitPath = (p) => /^(CABINET\.md|(bin|\.cabinet\/(rules|roles|guardrails))\/[^/].*)$/.test(p) && !p.split("/").includes("..");
+// Is <abs> under a linked folder inside <ws>?
+const underLink = (ws, abs) => { for (let p = path.dirname(abs); p.startsWith(ws + path.sep); p = path.dirname(p)) { const s = lst(p); if (s && s.isSymbolicLink()) return true; } return false; };
 function kitPlan(ws, kit, kitFormat, force, dry) {
   try { ws = fs.realpathSync(ws); if (!fs.statSync(ws).isDirectory()) throw new Error(); } catch (e) { die("delete-plan: not a folder: " + escapePath(ws), 1); }
   const man = path.join(ws, ".cabinet/manifest"), had = new Map(), lines = [];
@@ -1642,20 +1645,10 @@ function kitPlan(ws, kit, kitFormat, force, dry) {
     const i = l.indexOf(" "), p = l.slice(i + 1);
     // Only a path the kit could have placed (kitList's namespaces) is acted on, so a cloned manifest
     // cannot name .git/HEAD or a project file for removal.
-    if (i > 0 && /^(CABINET\.md|(bin|\.cabinet\/(rules|roles|guardrails))\/[^/].*)$/.test(p) && !p.split("/").includes("..")) had.set(p, l.slice(0, i));
+    if (i > 0 && kitPath(p)) had.set(p, l.slice(0, i));
   }
   const hashOr = (p) => { try { return sha256(p); } catch (e) { return ""; } };   // unreadable: counts as edited
-  const linkedUp = (abs) => { for (let p = path.dirname(abs); p.startsWith(ws + path.sep); p = path.dirname(p)) { const s = lst(p); if (s && s.isSymbolicLink()) return true; } return false; };
-  if (kit === "-") {
-    // A link, or a path under a linked folder, is named as update would refuse it (not-kit); one that
-    // leads nowhere is left to the doctor's (missing) loop, so it is named once.
-    for (const [p, h] of had) {
-      const abs = path.join(ws, p), s = lst(abs);
-      if ((linkedUp(abs) || (s && s.isSymbolicLink())) && fs.existsSync(abs)) lines.push(["keep", "not-kit", p]);
-      else if (s && s.isFile() && !linkedUp(abs) && hashOr(abs) !== h) lines.push(["keep", "edited", p]);
-    }
-    return decideKit(lines, [], [], [], force, true, false);
-  }
+  const linkedUp = (abs) => underLink(ws, abs);
   // The workspace's format (none is 0). Newer than the kit's: refused. Older: the steps from it to the
   // kit's run here, before any write; 0 to 1 needs none (files that left the kit go below, as before).
   const ff = path.join(ws, ".cabinet/format");
@@ -1665,6 +1658,14 @@ function kitPlan(ws, kit, kitFormat, force, dry) {
     f = f === null ? "" : f.replace(/\n+$/, "");
     if (!/^[0-9]{1,9}$/.test(f)) die("cabinet: " + escapePath(ff) + " is not a format number (one whole number), so nothing was changed: restore it (git -C \"" + escapePath(ws) + "\" checkout -- .cabinet/format), then run cabinet update again", 1);
     if (Number(f) > Number(kitFormat)) die("cabinet: this workspace was set up by a newer Cabinet (format " + Number(f) + "); update the kit first", 1);
+  }
+  // Older than the workspace's version: versions only (vnewer), and the workspace's own is never put in a command.
+  const has = versionIn(path.join(ws, ".cabinet/version"));
+  let kv = "", back = "";
+  try { kv = String(JSON.parse(read(path.join(kit, "package.json"))).version); } catch (e) { /* not a version: never older */ }
+  if (vnewer(has, kv)) {
+    if (!force || dry) die("cabinet: this workspace is on Cabinet " + has + ", and the copy you ran is " + kv + ", which is older, so nothing was changed. Install the newer one: npm i -g @tarekraafat/cabinet@latest, then run cabinet update. To go back to " + kv + " anyway, run cabinet update --force yourself, at a terminal.", 1);
+    back = "This workspace is on Cabinet " + has + ". Going on puts back the kit files of " + kv + ", which is older.";
   }
   const inWay = (abs) => { for (let p = path.dirname(abs); p.startsWith(ws + path.sep); p = path.dirname(p)) { const s = lst(p); if (s && !s.isDirectory()) return p; } return ""; };
   const writes = [], removes = [], next = new Map(), notes = [];
@@ -1691,19 +1692,79 @@ function kitPlan(ws, kit, kitFormat, force, dry) {
     else if (s && (!s.isFile() || hashOr(abs) !== h)) notes.push("  left the kit but edited here, left as is: " + escapePath(p));
     else if (s) removes.push(p);
   }
-  return decideKit(lines, writes, removes, notes, force, dry, text !== "", { ws, kit, man, next });
+  return decideKit(lines, writes, removes, notes, force, dry, text !== "", { ws, kit, man, next }, back, kv);
 }
-function decideKit(lines, writes, removes, notes, force, dry, hadManifest, w) {
+// kit-record <log root> <ws> [<kit>]: the path of this machine's record of the workspace's kit files, what a
+// scheduled run compares them with (kit-check). It is outside every workspace and git, and named by the
+// workspace's real path as the disk spells it, never by its slug, which a commit can change. With <kit> it is
+// written, from that kit's own list and files only, through a new file and a rename. A line: "<sha256> <path>".
+// Schedules already installed read this place and this format, so neither changes without a new schedule
+// form (SCHED_LINE, platform.sh).
+function kitRecord(root, ws, kit) {
+  let file = "", tmp = "";
+  try {
+    file = path.join(root, "kit_files", crypto.createHash("sha256").update(fs.realpathSync.native(ws)).digest("hex").slice(0, 16));
+    if (!kit) return put(1, file + "\n");
+    const body = kitList(kit).map(([src, dst]) => sha256(path.join(kit, src)) + " " + dst + "\n").join("");
+    if (!body) throw new Error("the kit's list of files is empty");
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    tmp = file + "." + crypto.randomBytes(8).toString("hex");
+    fs.writeFileSync(tmp, body, { flag: "wx", mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { if (tmp) fs.unlinkSync(tmp); } catch (e2) { /* never made */ }
+    die("cabinet: could not " + (kit ? "write" : "name") + " the record of the kit files: " + escapePath(String(e.message || e)), 1);
+  }
+}
+// kit-check <list> <ws>, or <list> <ws>/bin/<script>.sh <name>: do the workspace's kit files equal the list
+// ("<sha256> <path>" lines: the record, or for the doctor .cabinet/manifest when there is none)? Every listed
+// path must be a plain file with that hash, under no link; anything else under the kit's folders is added, a
+// link too (never followed), but a file named .DS_Store, which macOS writes by itself. Exit 0 when they do.
+// With <name>, a scheduled run's, given the script it is about to start: one line, "<name>: not run: ...", and
+// exit 1. Without, the doctor's: the paths, and exit 1; exit 2 when there is no list to read. The scheduled
+// form is a contract with schedules already installed: it never changes without a new schedule form
+// (SCHED_LINE, platform.sh).
+function kitCheck(list, ws, name) {
+  const stop = (why) => { put(1, name + ": not run: " + why + "\n"); process.exit(1); };
+  const want = new Map(), out = [];
+  try {
+    for (const l of read(list).split("\n")) { const i = l.indexOf(" "), p = l.slice(i + 1); if (i > 0 && kitPath(p)) want.set(p, l.slice(0, i)); }
+  } catch (e) { /* missing or unreadable */ }
+  if (!want.size) { if (name) stop("no record of the kit files on this machine (run cabinet update at a terminal)"); process.exit(2); }
+  try {
+    ws = fs.realpathSync(name ? path.dirname(path.dirname(ws)) : ws);
+    const same = (abs, h) => { try { return sha256(abs) === h; } catch (e) { return false; } };   // unreadable: edited
+    for (const [p, h] of want) {
+      const abs = path.join(ws, p), s = lst(abs);
+      if (!s) out.push(escapePath(p) + " (missing)");
+      else if (!s.isFile() || underLink(ws, abs) || !same(abs, h)) out.push(escapePath(p));
+    }
+    const walk = (rel) => {
+      const s = lst(path.join(ws, rel));
+      if (s && s.isDirectory()) for (const n of fs.readdirSync(path.join(ws, rel)).sort()) walk(rel + "/" + n);
+      else if (s && !want.has(rel) && !(s.isFile() && path.basename(rel) === ".DS_Store")) out.push(escapePath(rel) + " (not the kit's: delete it)");
+    };
+    for (const d of ["bin", ".cabinet/rules", ".cabinet/roles", ".cabinet/guardrails"]) { const s = lst(path.join(ws, d)); if (s && !s.isSymbolicLink()) walk(d); }
+  } catch (e) { out.push("(could not read them)"); }
+  if (!out.length) process.exit(0);
+  if (name) stop("kit files differ from the kit's: " + out.join(" ") + " (cabinet doctor names them; cabinet update puts the kit's back)");
+  put(1, out.join(" ") + "\n");
+  process.exit(1);
+}
+function decideKit(lines, writes, removes, notes, force, dry, hadManifest, w, back, kv) {
   put(1, lines.filter((l) => dry || l[0] === "keep").map((l) => l[0] + "\t" + l[1] + "\t" + escapePath(l[2]) + "\n").join(""));
   const keep = lines.filter((l) => l[0] === "keep");
   if (dry) process.exit(keep.length ? 3 : 0);
   const list = keep.map((l) => "  " + escapePath(l[2]) + "  (" + l[1] + ")").join("\n");
   if (keep.length && !force) { err("Kit files edited here, or not the kit's, so nothing was changed:\n" + list); process.exit(3); }
-  if (keep.length) {
+  if (keep.length || back) {
     // A path under a linked folder is never written, --force or not: the rename would land outside.
     const out = writes.filter((x) => x.why && x.linked);
     if (out.length) die("cabinet: under a linked folder, so never written, and nothing was changed:\n" + out.map((x) => "  " + escapePath(x.dst)).join("\n"), 1);
-    const a = askForce(list, "Kit files edited here, or not the kit's, and with --force they are replaced:");
+    // One question: going back a version is asked with any edited files, never after them.
+    const over = "Kit files edited here, or not the kit's, and with --force they are replaced:";
+    const a = back ? askForce(list, back + (list ? "\n" + over : ""), "Type yes to go back to " + kv + ": ", list ? "Kit files edited here:\n" + list : "")
+      : askForce(list, over);
     if (a !== 0) process.exit(a);
     for (const x of writes) if (x.why) w.next.set(x.dst, x.want);
   }
@@ -1735,7 +1796,7 @@ function decideKit(lines, writes, removes, notes, force, dry, hadManifest, w) {
 //   helper acts here: it moves each to its --keep (restore picks a folder that does not exist), or with
 //   --force deletes it, before the caller writes anything.
 //   kit <ws> <kit> <format>: every kit file update or setup would add, replace or remove (kitPlan above).
-//   The helper acts here: it writes them, then the manifest. kit <ws> - --dry-run: the doctor's form.
+//   The helper acts here: it writes them, then the manifest.
 // stdout: one line per path, "<verdict>\t<why>\t<path>", verdict ok or keep, the path relative to the
 // source's root (a folder with a trailing /, the root itself ./), escaped so no name can split a line;
 // ok lines only with --dry-run. For display and tests: no caller reads a path back. stderr: the one
@@ -1776,7 +1837,7 @@ function safeList(file) {
 function deletePlan(...argv) {
   const usage = "usage: node lib.js delete-plan folder <dir> [--repos <repos.tsv>] [--force] [--dry-run]\n" +
     "       node lib.js delete-plan incoming <target> [--git <repo> <base> <tree>] [--from <dir>] --keep <dir> [incoming ...] [--force] [--dry-run]\n" +
-    "       node lib.js delete-plan kit <ws> <kit> <format> [--force] [--dry-run] | kit <ws> - --dry-run";
+    "       node lib.js delete-plan kit <ws> <kit> <format> [--force] [--dry-run]";
   const [source, ...rest] = argv;
   let force = false, dry = false, reposTsv = "";
   const pos = [], groups = [];
@@ -1798,7 +1859,7 @@ function deletePlan(...argv) {
     return incoming(groups, force, dry);
   }
   if (source === "kit") {
-    if (pos[1] === "-" ? pos.length !== 2 || !dry : pos.length !== 3 || !/^[0-9]+$/.test(pos[2])) die(usage, 2);
+    if (pos.length !== 3 || !/^[0-9]+$/.test(pos[2])) die(usage, 2);
     return kitPlan(pos[0], pos[1], pos[2], force, dry);
   }
   if (source !== "folder" || pos.length !== 1) die(usage, 2);
@@ -1998,14 +2059,16 @@ function decide(lines, unread, force, dry) {
 
 // The one --force question (Rule 9): asked of a person at /dev/tty only, never in a scheduled run.
 // 0 when yes is typed; 1 when it cannot be asked; 3 for any other answer. Nothing is changed here.
-function askForce(list, header) {
-  if (scheduled()) { err("--force is never used in a scheduled run, so nothing was changed. Not safe to delete:\n" + list); return 1; }
+// <ask> and <about>: the question, and what a refusal lists, where nothing is deleted (an older kit).
+function askForce(list, header, ask = "Type yes to delete them: ", about = "Not safe to delete:\n" + list) {
+  about = about && " " + about;
+  if (scheduled()) { err("--force is never used in a scheduled run, so nothing was changed." + about); return 1; }
   let fd;
   try { fd = fs.openSync("/dev/tty", "r+"); } catch (e) {
-    err("--force asks a person at a terminal, and there is no terminal here, so nothing was changed. Not safe to delete:\n" + list + "\nRun the command yourself, in a terminal.");
+    err("--force asks a person at a terminal, and there is no terminal here, so nothing was changed." + about + "\nRun the command yourself, in a terminal.");
     return 1;
   }
-  put(fd, header + "\n" + list + "\nType yes to delete them: ");
+  put(fd, header + "\n" + (list && list + "\n") + ask);
   const buf = Buffer.alloc(256);
   let answer = "";
   for (;;) {
@@ -2775,7 +2838,7 @@ const COMMANDS = {
   "backup-seal": backupSeal, "backup-open": backupOpen,
   settings, "mcp-config": mcpConfig, "mcp-list": mcpList, "hook-merge": hookMerge, "tool-rules": toolRules, "agy-rules": agyRules, "approval-id": approvalId, "show-command": showCommand, "ws-facts": wsFacts,
   "delete-plan": deletePlan,
-  "kit-map": kitMap,
+  "kit-map": kitMap, "kit-record": kitRecord, "kit-check": kitCheck,
   "rules-missing": rulesMissingCmd, "rules-add": rulesAdd, "toml-top": tomlTop, "verdict-origin": verdictOrigin,
   "hard-write": hardWrite, "handoff-entry": handoffEntry, "handoff-archive": handoffArchive, "handoff-rows": handoffRows, "build-commits": buildCommits, "owner-case": (to) => process.stdout.write(ownerCase(to || "") + "\n"), readiness,
   "spec-check": specCheck, "spec-released": specReleased, "spec-record": specRecord, manual,

@@ -139,9 +139,9 @@ Remove a job by deleting its file and running `cabinet bootstrap`.
 1. Install Cabinet and its needs ([Install](../README.md#install)).
 2. Put the backup passphrase in the keychain or secret store, as in step 2 of [Turn on backups](#turn-on-backups).
 3. `cabinet backup restore <newest archive> ~/dev/acme`. It works before the workspace exists, and never loses a file ([backups](backups.md#restoring)).
-4. `cd ~/dev/acme`, then `cabinet bootstrap` and `cabinet doctor`.
+4. `cd ~/dev/acme`, then `cabinet update` (scheduled runs are refused on a machine where it has not run), `cabinet bootstrap` and `cabinet doctor`.
 
-Without a backup, clone the workspace's own repo instead, then `cabinet bootstrap`.
+Without a backup, clone the workspace's own repo instead, then `cabinet update` and `cabinet bootstrap`.
 
 To move a workspace to another folder on the same machine: `cabinet move <new-path>`.
 
@@ -154,7 +154,7 @@ A shared workspace (`cabinet init --inside --shared`) is committed with the proj
 
 3. Backups follow the workspace's `CABINET_BACKUP_DIR`, which is shared. Each teammate sets their own folder for their machine, or none: `cabinet config --this-machine --backup-dir ~/Backups/cabinet --apply` (or `--backup-dir off`). That also lives in `cabinet.local.env`.
 
-Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one, `cabinet bootstrap --schedules` on the new one.
+Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one; on the new one `npm i -g @tarekraafat/cabinet` (scheduled runs never use the pinned copy), `cabinet update` and `cabinet bootstrap --schedules`. When someone updates the kit, run `cabinet update` on that machine after pulling: until then its scheduled runs are refused.
 
 ## Run several projects
 

@@ -115,7 +115,7 @@ bin/doctor.sh            # is each one scheduled and loaded
 
 | Situation | Do this |
 |---|---|
-| Lost or broken machine | Passphrase into the keychain or secret store, `bin/backup.sh restore` the newest archive, `bin/bootstrap.sh`, `bin/doctor.sh`. |
+| Lost or broken machine | Passphrase into the keychain or secret store, `bin/backup.sh restore` the newest archive, `cabinet update`, `bin/bootstrap.sh`, `bin/doctor.sh`. |
 | A secret leaked | Rotate it at the provider first, then tell security to find every place it appeared. Never push a commit containing it. |
 | An agent did something wrong | It is a local commit until you push: `git -C <repo> revert <commit>`. Then narrow its authority in `roles/<role>.md`. |
 | A schedule stopped | `bin/doctor.sh`, then the job's log in the log folder (section 5, Schedules). |

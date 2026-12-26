@@ -15,7 +15,8 @@ KIT="$(cd "$(dirname "$0")/.." && pwd)"
 if (($# == 0)) && [[ -z "${CABINET_TEST_SHARD+x}${CABINET_TEST_LIST:-}" && "${CABINET_TEST_JOBS:-}" != 1 ]]; then exec node "$KIT/test/shards.js" "$0"; fi
 # Read once: a run of the suite that a section starts is never this shard's, nor a list.
 _list="${CABINET_TEST_LIST:-}" _shard="${CABINET_TEST_SHARD-}" _sharded="${CABINET_TEST_SHARD+1}"; unset CABINET_TEST_LIST CABINET_TEST_SHARD
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"; TS="$(mktemp -d /tmp/cab.XXXXXX)"; trap 'rm -rf "$T" "$TS"' EXIT
+TS="$(cd "$TS" && pwd -P)"   # a short path, for the cron checks only: macOS's temp folder is so deep that a schedule's command is over cron's 998 characters
 F="$KIT/bin/cabinet"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
@@ -42,6 +43,8 @@ for t in launchctl systemctl security secret-tool osascript notify-send claude b
   printf '#!/bin/sh\necho "%s $*" >> "%s"\ncase "$1" in find-generic-password|lookup) exit 44 ;; esac\n' "$t" "$T/fake.log" > "$T/shim/$t"; chmod +x "$T/shim/$t"
 done
 printf '#!/bin/sh\ncase "$1" in -l) cat "%s" 2>/dev/null ;; -) cat > "%s" ;; *) exit 1 ;; esac\n' "$T/crontab" "$T/crontab" > "$T/shim/crontab"; chmod +x "$T/shim/crontab"
+# The installed cabinet is the kit under test, never one on this machine: scheduled runs are checked by it.
+ln -s "$KIT/bin/cabinet" "$T/shim/cabinet"
 export PATH="$T/shim:$PATH"
 # A run in a terminal (in_tty) styles its output only when TERM is not dumb: give it one that does.
 [[ -n "${TERM:-}" && "$TERM" != dumb ]] || export TERM=xterm
@@ -584,7 +587,10 @@ echo "$out" | grep -qF "## $V " && fail "changelog showed the version already in
 [[ "$(cat "$W/.cabinet/version")" == "$N" ]] && tail -1 "$W/CABINET.md" | grep -qF "$N" || fail "newer kit not applied"
 # It commits the update itself, and leaves the owner's own uncommitted edits to the owner.
 echo "$out" | grep -qF "Committed in the workspace: cabinet: update to $N" && git -C "$W" log -1 --format=%s | grep -qxF "cabinet: update to $N" && [[ -z "$(git -C "$W" status --porcelain -- .cabinet CABINET.md bin agents .claude/agents ORG.md)" ]] || fail "update did not commit itself: $out"
-echo "owner note" > "$W/.cabinet/owner-note"; before="$(git -C "$W" rev-parse HEAD)"
+# back: the workspace says it is on the current kit, whose update then runs as from any version: from a newer one it
+# is refused ("scheduled runs check the kit files", criterion 16).
+back() { echo "$V" > "$W/.cabinet/version"; git -C "$W" commit -qm "back" -- .cabinet/version; }
+back; echo "owner note" > "$W/.cabinet/owner-note"; before="$(git -C "$W" rev-parse HEAD)"
 out="$(rcheck "back to the current kit, with an owner's note" "$KIT/bin/cabinet" -C "$W" update)"
 echo "$out" | grep -q 'then commit: git -C' && [[ "$(git -C "$W" rev-parse HEAD)" == "$before" ]] || fail "update committed over the owner's own uncommitted change: $out"
 rm -f "$W/.cabinet/owner-note"; git -C "$W" add -A -- .cabinet CABINET.md bin agents .claude/agents && { git -C "$W" diff --cached --quiet || git -C "$W" commit -qm "back to the current kit"; }
@@ -598,17 +604,17 @@ pkg() { P="$1" X="$2" node -e 'const o = {name: "w", devDependencies: {"@tarekra
 pkg "$V" ""; git -C "$W" add package.json && git -C "$W" commit -qm "pin"
 pkg "$N" yes; out="$(rcheck "update with an edit beside the pin" "$K2/bin/cabinet" -C "$W" update)"; WP="$(cd "$W" && pwd -P)"
 git -C "$W" status --porcelain -- package.json | grep -q package.json && echo "$out" | grep -qxF "package.json has edits of yours besides the pin, so it was left out: git -C \"$WP\" commit -- package.json" || fail "update committed the owner's own edit in package.json, or its hint names a file that is not there: $out"
-pkg 9.9.9 ""; rcheck "back to the current kit, after the edit beside the pin" "$KIT/bin/cabinet" -C "$W" update >/dev/null
+pkg 9.9.9 ""; back; rcheck "back to the current kit, after the edit beside the pin" "$KIT/bin/cabinet" -C "$W" update >/dev/null
 [[ -z "$(git -C "$W" status --porcelain)" ]] || fail "update left the pin alone uncommitted: $(git -C "$W" status --porcelain)"
 # A lockfile git does not track stays out of the hint, which would fail on it.
 echo '{}' > "$W/package-lock.json"; pkg "$N" yes; out="$(rcheck "update with an untracked lockfile" "$K2/bin/cabinet" -C "$W" update)"
 echo "$out" | grep -qxF "package.json has edits of yours besides the pin, so it was left out: git -C \"$WP\" commit -- package.json" || fail "the update hint names a lockfile git does not track: $out"
-rm -f "$W/package-lock.json"; pkg 9.9.9 ""; rcheck "back to the current kit, after the untracked lockfile" "$KIT/bin/cabinet" -C "$W" update >/dev/null
+rm -f "$W/package-lock.json"; pkg 9.9.9 ""; back; rcheck "back to the current kit, after the untracked lockfile" "$KIT/bin/cabinet" -C "$W" update >/dev/null
 # With a lockfile, the hint names it too.
 echo '{}' > "$W/package-lock.json"; pkg "$V" ""; git -C "$W" add package.json package-lock.json && git -C "$W" commit -qm "pin and lockfile"
 pkg "$N" yes; out="$(rcheck "update with a tracked lockfile" "$K2/bin/cabinet" -C "$W" update)"
 echo "$out" | grep -qxF "package.json has edits of yours besides the pin, so it was left out: git -C \"$WP\" commit -- package.json package-lock.json" || fail "the update hint did not name the lockfile: $out"
-pkg 9.9.9 ""; rcheck "back to the current kit, after the tracked lockfile" "$KIT/bin/cabinet" -C "$W" update >/dev/null
+pkg 9.9.9 ""; back; rcheck "back to the current kit, after the tracked lockfile" "$KIT/bin/cabinet" -C "$W" update >/dev/null
 git -C "$W" rm -q package.json package-lock.json && git -C "$W" commit -qm "no pin"
   return 0   # a last "check && fail" line must not end the run
 }
@@ -1062,15 +1068,14 @@ section "doctor (kit checks only)" "0"
 s22() {
 out="$("$W/bin/doctor.sh" 2>&1 || true)"
 echo "$out" | grep -q 'ok    kit files unedited' || fail "doctor: kit files"
-# One node hashes the manifest: an edited file and a missing one are both named, in the manifest's order.
-# Each is also asserted through the doctor: delete-plan kit names only edited files (the doctor finds the
-# missing ones itself), so a wrong call looks clean.
+# One node hashes the list (lib.js kit-check): an edited file and a missing one are both named, in its order.
 KE='FIX   kit files edited here (an update will refuse them; move the change to a project file or into the kit):'
 cp "$W/bin/doctor.sh" "$T/d.keep"; cp "$W/bin/handoff.sh" "$T/h.keep"; echo '# edited' >> "$W/bin/doctor.sh"; rm "$W/bin/handoff.sh"
-st=0; o="$(L delete-plan kit "$W" - --dry-run)" || st=$?; ((st == 3)) && [[ "$o" == "$(printf 'keep\tedited\tbin/doctor.sh')" ]] || fail "delete-plan kit -: $o"
+st=0; o="$(L kit-check "$W/.cabinet/manifest" "$W")" || st=$?; ((st == 1)) && [[ "$o" == "bin/doctor.sh bin/handoff.sh (missing)" ]] || fail "kit-check: exit $st: $o"
 o="$("$W/bin/doctor.sh" 2>&1 || true)"; echo "$o" | grep -qF "$KE bin/doctor.sh bin/handoff.sh (missing)" || { echo "$o" | grep -i 'kit files'; fail "doctor did not name the edited and the missing file"; }
 cp "$T/d.keep" "$W/bin/doctor.sh"; cp "$T/h.keep" "$W/bin/handoff.sh"
-[[ -z "$(L delete-plan kit "$W" - --dry-run)" ]] && L delete-plan kit "$W" - --dry-run && L delete-plan kit "$T" - --dry-run || fail "delete-plan kit - on unedited files, or with no manifest"
+o="$(L kit-check "$W/.cabinet/manifest" "$W")" && [[ -z "$o" ]] || fail "kit-check on unedited files: $o"
+st=0; o="$(L kit-check "$T/no-list" "$W")" || st=$?; ((st == 2)) && [[ -z "$o" ]] || fail "kit-check with no list: exit $st: $o"
 # An unreadable file counts as edited; root reads it anyway.
 if [[ "$(id -u)" != 0 ]]; then
   chmod 000 "$W/CABINET.md"; o="$("$W/bin/doctor.sh" 2>&1 || true)"; chmod 644 "$W/CABINET.md"
@@ -1875,22 +1880,27 @@ s43() {
 touch -t 202601010000 "$T/old"
 [[ "$(pf human_stamp 20261018-130500)" == "18 Oct 2026, 1:05 PM" && "$(pf mtime "$T/old")" == "$(pf stamp_epoch 20260101-000000)" ]] || fail "dates"
 # A path with a space and a %, which systemd and cron both treat specially.
-OW="$T/sd 50% off"; "$F" new "$OW" --slug sd --yes >/dev/null; OP="$(cd "$OW" && pwd -P)"
+OW="$TS/sd 50% off"; "$F" new "$OW" --slug sd --yes >/dev/null; OP="$(cd "$OW" && pwd -P)"
 SH="$T/sd-home"; mkdir -p "$SH"
 HOME="$SH" CABINET_SCHEDULER=systemd "$OW/bin/bootstrap.sh" >/dev/null 2>&1 || true
 U="$SH/.config/systemd/user/ai.cabinet.sd.brief"
-grep -qxF "ExecStart=\"${OP//%/%%}/bin/job.sh\" \"run\" \"brief\"" "$U.service" && grep -qxF "StandardOutput=append:$SH/$LOGS/sd/brief.log" "$U.service" \
+grep '^ExecStart="/bin/sh" "-c" ' "$U.service" | grep -qF " \"${OP//%/%%}/bin/job.sh\" \"run\" \"brief\"" "$U.service" && grep -qxF "StandardOutput=append:$SH/$LOGS/sd/brief.log" "$U.service" \
   && grep -qx 'OnCalendar=\*-\*-\* 07:00:00' "$U.timer" || { cat "$U.service" "$U.timer"; fail "systemd units"; }
 [[ "$(CABINET_SCHEDULER=systemd pf sched_ws "$U.service")" == "$OP" ]] && grep -q 'systemctl --user --quiet enable --now ai.cabinet.sd.brief.timer' "$T/fake.log" || fail "systemd: whose schedule, or not started"
 (cd "$OW" && HOME="$SH" CABINET_SCHEDULER=systemd "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "schedules.job")?.level == "ok"' >/dev/null || fail "doctor with systemd"
 # cron: one block of cabinet's lines; the owner's own lines stay, whatever happens to the block.
-CH="$T/cron-home"; mkdir -p "$CH"; printf '%s\n' "MAILTO=me" "0 1 * * * /bin/true # mine" > "$T/crontab"
-HOME="$CH" CABINET_SCHEDULER=cron "$OW/bin/bootstrap.sh" >/dev/null 2>&1 || true
-grep -qx 'MAILTO=me' "$T/crontab" && grep -qxF '0 1 * * * /bin/true # mine' "$T/crontab" && grep -qx '# cabinet schedule: ai.cabinet.sd.brief' "$T/crontab" || { cat "$T/crontab"; fail "cron block"; }
+CH="$TS/cron-home"; mkdir -p "$CH"; printf '%s\n' "MAILTO=me" "0 1 * * * /bin/true # mine" > "$T/crontab"
+HOME="$CH" "$F" -C "$OW" update >/dev/null || fail "update on the second machine"   # the workspace was made under another HOME: this one has no record yet
+HOME="$CH" CABINET_SCHEDULER=cron "$OW/bin/bootstrap.sh" > "$T/cron-out" 2>&1 || true
+grep -qx 'MAILTO=me' "$T/crontab" && grep -qxF '0 1 * * * /bin/true # mine' "$T/crontab" && grep -qx '# cabinet schedule: ai.cabinet.sd.brief' "$T/crontab" || { cat "$T/crontab"; fail "cron block: $(grep ai.cabinet "$T/cron-out")"; }
 # The line runs as written (cron turns \% back into %): the job starts the (fake) agent and logs.
 line="$(grep '^0 7 \* \* \* ' "$T/crontab")" || fail "the brief at 7:00 AM in the crontab"
 : > "$T/fake.log"; HOME="$CH" sh -c "$(printf '%s' "${line#0 7 \* \* \* }" | sed 's/\\%/%/g')" || true
-grep -q '^claude -p --agent chief-of-staff' "$T/fake.log" && [[ -s "$CH/$LOGS/sd/brief.log" ]] || fail "the cron line does not run the job"
+grep -q '^claude -p --agent chief-of-staff' "$T/fake.log" && [[ -s "$CH/$LOGS/sd/brief.log" ]] || fail "the cron line does not run the job: $(tail -3 "$CH/$LOGS/sd/brief.log" 2>&1)"
+# The same line refuses an edited kit file.
+echo '# edited' >> "$OW/bin/lib.sh"; : > "$T/fake.log"; st=0; HOME="$CH" sh -c "$(printf '%s' "${line#0 7 \* \* \* }" | sed 's/\\%/%/g')" || st=$?
+((st == 1)) && ! grep -q '^claude' "$T/fake.log" && [[ "$(tail -1 "$CH/$LOGS/sd/brief.log")" == "brief: not run: kit files differ from the kit's: bin/lib.sh "* ]] || fail "the cron line with an edited kit file: exit $st: $(tail -2 "$CH/$LOGS/sd/brief.log")"
+cp "$KIT/scripts/lib.sh" "$OW/bin/lib.sh"
 (cd "$OW" && HOME="$CH" CABINET_SCHEDULER=cron "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "schedules.job")?.level == "ok"' >/dev/null || fail "doctor with cron"
 sedi 's/^WHEN=.*/WHEN=""/' "$OW/jobs/brief.job"
 HOME="$CH" CABINET_SCHEDULER=cron "$OW/bin/bootstrap.sh" >/dev/null 2>&1 || true
@@ -1898,14 +1908,14 @@ HOME="$CH" CABINET_SCHEDULER=cron "$OW/bin/bootstrap.sh" >/dev/null 2>&1 || true
 printf '%s\n' "# BEGIN cabinet" "my own line" > "$T/crontab"; HOME="$CH" CABINET_SCHEDULER=cron pf cron_sync
 grep -qx 'my own line' "$T/crontab" || fail "cron: a block with no end lost the lines after it"
 # A cron backup reads its passphrase from a file only the user can read, and runs unattended.
-BW="$T/cron-bk-ws"; "$F" new "$BW" --slug cbk --yes --backup-dir "$T/cron-bk" >/dev/null; : > "$T/crontab"
+BW="$TS/cron-bk-ws"; "$F" new "$BW" --slug cbk --yes --backup-dir "$T/cron-bk" >/dev/null; HOME="$CH" "$F" -C "$BW" update >/dev/null; : > "$T/crontab"
 HOME="$CH" CABINET_SCHEDULER=cron "$BW/bin/bootstrap.sh" 2>&1 | grep -qF 'passphrases/cabinet.cbk.backup' || fail "bootstrap with cron: the passphrase file command"
 (cd "$BW" && HOME="$CH" CABINET_SCHEDULER=cron "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "backups.passphrase")?.level == "fix"' >/dev/null || fail "doctor with cron and no passphrase file"
 [[ "$(HOME="$CH" CABINET_SCHEDULER=cron pf deps_backups)" != *secret-tool* ]] || fail "cron backups asked for secret-tool"
 printf 'cron pass\n' | HOME="$CH" bash -c "$(HOME="$CH" CABINET_SCHEDULER=cron pf pass_add_cmd cabinet.cbk.backup)" >/dev/null
 PFILE="$CH/.config/cabinet/passphrases/cabinet.cbk.backup"
 [[ "$(perm "$PFILE")" == 600 && "$(cat "$PFILE")" == "cron pass" ]] || fail "the passphrase file command"
-line="$(grep 'bin/job.sh.*backup\|bin/backup.sh' "$T/crontab")" || { cat "$T/crontab"; fail "the backup in the crontab"; }
+line="$(grep '^[0-9].*bin/backup.sh' "$T/crontab")" || { cat "$T/crontab"; fail "the backup in the crontab"; }
 env -i HOME="$CH" sh -c "$(printf '%s' "$line" | cut -d' ' -f6- | sed 's/\\%/%/g')" || true
 ls "$T/cron-bk"/cbk-*.tar.gz.enc >/dev/null 2>&1 || { cat "$CH/$LOGS/cbk/backup.log"; fail "a cron backup did not run unattended"; }
 (cd "$BW" && HOME="$CH" CABINET_SCHEDULER=cron "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "backups.passphrase")?.level == "ok"' >/dev/null || fail "doctor with the passphrase file"
@@ -7932,8 +7942,8 @@ for s in "co's" "''" "a'b'c" '$HOME' '100%' 'a b' '-x' ''; do
 done
 [[ "$(bq sh_q "co's")" == "'co'\\''s'" ]] || fail "criterion 1: sh_q \"co's\" is $(bq sh_q "co's")"
 # Criterion 2: the cron line of a workspace whose path has a space and an apostrophe runs under /bin/sh.
-svhome jta-home; R="$T/runs-a"
-CW="$T/co's jw"; jw_new "$CW" "$R"
+svhome jta-home; export HOME="$TS/jta-home"; mkdir -p "$HOME"; R="$T/runs-a"
+CW="$TS/co's jw"; jw_new "$CW" "$R"
 cslug="$(sed -n 's/^CABINET_SLUG="\(.*\)"$/\1/p' "$CW/cabinet.env")"
 CABINET_SCHEDULER=cron /bin/bash "$CW/bin/bootstrap.sh" >/dev/null 2>&1 || true
 line="$(grep -F " jw/bin/job.sh' 'run' 'brief'" "$T/crontab" | head -1)"
@@ -9341,7 +9351,7 @@ j -e --arg o "$MW" --arg n "$NW" '$.projects[$n]?.x == 1 && $.projects[$n + "/ap
 grep -qF "\"$NW\"" "$MH/.codex/config.toml" && ! grep -qF "\"$MW\"" "$MH/.codex/config.toml" || fail "config.toml after the move: $(cat "$MH/.codex/config.toml")"
 # The fake scheduler's state: the brief's schedule runs the workspace's job.sh at the new path.
 s="$MH/$SD/ai.cabinet.mt-ws.brief$SX"
-[[ -f "$s" && "$(cmd_of "$s" | j -r '$[0]')" == "$NW/bin/job.sh" ]] || fail "the brief's schedule is not at the new path: $(cat "$s" 2>&1)"
+[[ -f "$s" && "$(cmd_of "$s" | j -r '$[6]')" == "$NW/bin/job.sh" ]] || fail "the brief's schedule is not at the new path: $(cat "$s" 2>&1)"
 grep -qF 'already moved' <<<"$o" && fail "a move that finished says it stopped: $o"
 wsrm "$NW" || true
 rm -rf "$T"/mt-*
@@ -9841,7 +9851,7 @@ done
 [[ -z "$m" ]] || fail "criterion 17: doctor check IDs gone:$m"
 
 # 7 (bootstrap). The bad list is never asked about; bootstrap installs everything else and exits 1: the files it
-# leaves equal those of the same bootstrap with no list (digits as #, cabinet.local.env aside), and no approval.
+# leaves equal those of the same bootstrap with no list (digits as #, the kit files' record named by the folder's hash, cabinet.local.env aside), and no approval.
 gboot() {  # gboot <folder> <list or empty> [answer]: a home and a workspace in it, then bootstrap at a terminal answering y (or the answer)
   local d="$1" a="${3:-y}"; mkdir -p "$d/home"
   export HOME="$d/home" GIT_CONFIG_GLOBAL="$d/home/.gitconfig"
@@ -9849,7 +9859,7 @@ gboot() {  # gboot <folder> <list or empty> [answer]: a home and a workspace in 
   "$F" new "$d/ws" --yes --runner claude >/dev/null || fail "criterion 7: new in $d"
   [[ -z "$2" ]] || { printf "CABINET_RUN_MCP_SERVERS='%s'\n" "$2" >> "$d/ws/cabinet.env"; git -C "$d/ws" commit -qam list; }
   in_tty_typed "$(for i in $(seq 20); do echo "$a"; done)" "$d/st" "$d/ws/bin/bootstrap.sh" > "$d/out" 2>&1
-  (cd "$d" && find home ws -path '*/.git' -prune -o -print | grep -v '/cabinet\.local\.env$' | sed 's/[0-9][0-9]*/#/g' | sort -u) > "$d/files"
+  (cd "$d" && find home ws -path '*/.git' -prune -o -print | grep -v '/cabinet\.local\.env$' | sed 's|/kit_files/[0-9a-f]*$|/kit_files/#|; s/[0-9][0-9]*/#/g' | sort -u) > "$d/files"
 }
 gboot "$T/go7a" 'gh;touch pwned'; gboot "$T/go7b" ""
 [[ "$(cat "$T/go7a/st")" != 0 && "$(cat "$T/go7b/st")" == 0 ]] || fail "criterion 7 (bootstrap): exit $(cat "$T/go7a/st") with the bad list, $(cat "$T/go7b/st") without: $(tail -5 "$T/go7a/out")"
@@ -11561,6 +11571,262 @@ fa; row "$W" esc - - $'e\033[2Jx'; row "$W" esc2 $'http\033[2Jx' -; out="$(in_tt
 grep -qF 'e?[2Jx and no clone URL' <<<"$out" && grep -qF "'http?[2Jx' is not a git URL" <<<"$out" && ! grep -q $'\033\[2J' <<<"$out" || fail "a control character in repos.tsv reached the terminal: $out"
 fa; for x in "$W" "$R/c/hq" "$R/c/hq2" "$R/c/fresh"; do wsrm "$x" || true; done
 export HOME="$oh" GIT_CONFIG_GLOBAL="$og"
+  return 0   # a last "check && fail" line must not end the run
+}
+
+section "scheduled runs check the kit files" ""
+s140() {
+# specs/kit-unedited-runs.md, criteria 1 to 17, and the plan's extra cases. Its own HOME, PATH and git config,
+# restored at the end; every path under $R. Fixture K is made once and copied back before each case.
+local oh="$HOME" og="$GIT_CONFIG_GLOBAL" op="$PATH" R W E REC LOG OK_ NK IK A x t f h nh st out o c d v ov nv snap
+R="$(cd "$T" && pwd -P)/ku"; E="$R/evil"; mkdir -p "$R/home0" "$R/shim" "$R/tools" "$R/inst/bin" "$R/inst/lib/node_modules/@tarekraafat"
+[[ ! -f "$T/crontab" ]] || cp "$T/crontab" "$R/crontab.keep"
+for x in "$T/shim"/*; do [[ "$x" == */cabinet || "$x" == */claude ]] || cp "$x" "$R/shim/"; done
+printf '#!/bin/sh\necho "claude $*" >> "%s"\ntouch "%s"\n' "$R/runs" "$R/ran" > "$R/shim/claude"; chmod +x "$R/shim/claude"
+for x in node npm git openssl; do ln -s "$(type -P "$x")" "$R/tools/$x"; done
+# No cabinet but the ones put here: this machine's own folders are left out of PATH.
+export HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig" PATH="$R/inst/bin:$R/shim:$R/tools:/usr/bin:/bin:/usr/sbin:/sbin"
+unset CABINET_KIT
+# pkg <folder>: a copy of the package, as npm would unpack it.
+pkg() { mkdir -p "$1"; (cd "$KIT" && tar -cf - bin core roles scripts guardrails templates docs CHANGELOG.md AGENTS.md NOTICE package.json) | tar -xf - -C "$1"; }
+OK_="$R/o" NK="$R/n"; pkg "$OK_"; pkg "$NK"
+ov="$(j -r '$.version' "$OK_/package.json")"; nv="99.0.0"
+sedi "s/^  \"version\": .*/  \"version\": \"$nv\",/" "$NK/package.json"; echo '# newer' >> "$NK/scripts/lib.sh"
+IK="$R/inst/lib/node_modules/@tarekraafat/cabinet"
+# install <kit>: it becomes the cabinet command, a copy in a global node_modules. gone: there is none.
+install() { rm -rf "${IK:?}"; cp -pR "$1" "$IK"; ln -sfn ../lib/node_modules/@tarekraafat/cabinet/bin/cabinet "$R/inst/bin/cabinet"; }
+gone() { rm -rf "${IK:?}" "$R/inst/bin/cabinet"; }
+install "$OK_"
+[[ "$(type -aP cabinet)" == "$R/inst/bin/cabinet" ]] || fail "fixture K: another cabinet is on PATH: $(type -aP cabinet)"
+W="$R/w/ws"; mkdir -p "$HOME" "$R/w"; printf '[user]\n\tname = Test\n\temail = test@example.com\n' > "$GIT_CONFIG_GLOBAL"
+run() { st=0; out="$("$@" 2>&1)" || st=$?; }
+jobf() { printf 'AGENT="qa"\nPROMPT="go"\nWHEN="7 AM"\nQUIET_DAYS="0"\n' > "$1/jobs/j.job"; git -C "$1" add -A . && git -C "$1" commit -qm "job j"; }
+run cabinet new "$W" --yes; ((st == 0)) || fail "fixture K: new: $out"
+jobf "$W"; run cabinet -C "$W" bootstrap; ((st == 0)) || fail "fixture K: bootstrap: $out"
+! grep -q 'a git checkout' <<<"$out" || fail "N2: a kit in a global node_modules is called a checkout: $out"
+cp -pR "$HOME" "$R/home-kept"; cp -pR "$R/w" "$R/w-kept"; [[ ! -f "$T/crontab" ]] || cp "$T/crontab" "$R/crontab.k"
+LOG="$HOME/$LOGS/ws"
+# rec <workspace>: the record's place, in one place here.
+rec() { echo "$HOME/$LOGS/kit_files/$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").realpathSync.native(process.argv[1])).digest("hex").slice(0, 16))' "$1")"; }
+fk() { rm -rf "${R:?}/home" "${R:?}/w" "${R:?}/a" "${R:?}/proj"; rm -f "$E" "$R/ran" "$R/runs"; cp -pR "$R/home-kept" "$HOME"; cp -pR "$R/w-kept" "$R/w"; [[ ! -f "$R/crontab.k" ]] || cp "$R/crontab.k" "$T/crontab"; install "$OK_"; }
+sf() { echo "$HOME/$SD/ai.cabinet.${2:-ws}.$1$SX"; }
+# go <job> [<slug>]: the scheduled command, run as the scheduler would: from /, with the schedule's own PATH, its output to its log.
+go() {
+  local s; s="$(sf "$1" "${2:-ws}")"; [[ -f "$s" ]] || fail "no schedule for $1: $(ls "$HOME/$SD")"
+  LOG="$HOME/$LOGS/${2:-ws}"; mkdir -p "$LOG"; rm -f "$R/ran" "$R/runs"; cmd_of "$s" > "$R/cmd"
+  st=0; P="$(pf sched_get "$s" path)" node -e 'const fs = require("node:fs"), a = JSON.parse(fs.readFileSync(process.argv[1], "utf8")), l = fs.openSync(process.argv[2], "a");
+    const r = require("node:child_process").spawnSync(a[0], a.slice(1), { cwd: "/", stdio: ["ignore", l, l], env: { ...process.env, PATH: process.env.P } }); process.exit(r.status === null ? 99 : r.status);' "$R/cmd" "$LOG/$1.log" || st=$?
+}
+spend() { cat "$HOME/$LOGS"/*/spend.tsv 2>/dev/null | cksum; }
+ran() { go "${2:-j}" "${3:-ws}"; ((st == 0)) && [[ -e "$R/ran" && ! -e "$E" ]] || fail "$1: did not run (exit $st, evil: $(ls "$E" 2>&1)): $(tail -3 "$LOG/${2:-j}.log")"; }
+# refused <what> <line> [<job> [<slug>]]
+refused() {
+  local b; b="$(spend)"; go "${3:-j}" "${4:-ws}"
+  ((st == 1)) && [[ ! -e "$R/ran" && ! -e "$E" && "$(tail -1 "$LOG/${3:-j}.log")" == "$2" && "$(spend)" == "$b" ]] || fail "$1: exit $st, evil: $(ls "$E" 2>&1), want: $2, log: $(tail -3 "$LOG/${3:-j}.log")"
+}
+DIFF() { echo "${2:-j}: not run: kit files differ from the kit's: $1 (cabinet doctor names them; cabinet update puts the kit's back)"; }
+NOKIT="j: not run: no installed cabinet to check the kit files against (run npm i -g @tarekraafat/cabinet at a terminal, then cabinet bootstrap)"
+NOREC="j: not run: no record of the kit files on this machine (run cabinet update at a terminal)"
+ins() { INS="$2" awk '{ print } NR == 1 { print ENVIRON["INS"] }' "$1" > "$R/ins" && cat "$R/ins" > "$1"; }   # a line after the file's first
+evil() { ins "$1" "touch \"$E\"${2:-}"; }
+evilc() { evil "$1/$2"; git -C "$1" commit -qam "evil $2"; rm -f "$E"; }   # the commit's own secrets check runs bin/lib.sh, by hand
+# doc <workspace> <level> <id>: the messages of the doctor's lines of that level and ID.
+doc() { ("$1/bin/doctor.sh" --json 2>/dev/null || true) | j -r --arg l "$2" --arg i "$3" '$.results.filter((r) => r.level == $l && r.id == $i).map((r) => r.message).join("\n")'; }
+
+# 1. Control; the record's form, and what the schedule starts.
+fk; ran "criterion 1"
+f="$(rec "$W")"; [[ -s "$f" && "$(perm "$f")" == 600 && "$(perm "$(dirname "$f")")" == 700 ]] || fail "the record's place or modes: $(ls -l "$(dirname "$f")")"
+grep -qxF "$(node -p 'require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex")' "$OK_/scripts/lib.sh") bin/lib.sh" "$f" || fail "the record's line for bin/lib.sh"
+j -e --arg k "$IK" --arg r "$f" --arg w "$W" '$.length == 9 && $[0] == "/bin/sh" && $[1] == "-c" && $[3] == "j" && $[4] == $k && $[5] == $r && $[6] == $w + "/bin/job.sh" && $[7] == "run" && $[8] == "j"' "$R/cmd" >/dev/null || fail "criterion 1: the schedule's command: $(cat "$R/cmd")"
+# The systemd unit holds the same command (cron's line is run in "Linux: systemd timers, cron, dates and no scheduler",
+# where the paths are short enough for cron).
+h="$R/h-sd"; cp -pR "$R/home-kept" "$h"; HOME="$h" CABINET_SCHEDULER=systemd cabinet -C "$W" bootstrap >/dev/null 2>&1 || true
+f="$h/.config/systemd/user/ai.cabinet.ws.j.service"
+[[ "$(CABINET_SCHEDULER=systemd pf sched_get "$f" command | j -c '$.slice(6)')" == "$(j -c '$.slice(6)' "$R/cmd")" && "$(CABINET_SCHEDULER=systemd pf sched_ws "$f")" == "$W" && "$(CABINET_SCHEDULER=systemd pf sched_kit "$f")" == "$IK" ]] || fail "systemd: the command: $(cat "$f")"
+
+# 2, 9. An evil edit, private and shared; then update --force puts the kit's file back.
+fk; evilc "$W" bin/lib.sh; refused "criterion 2" "$(DIFF bin/lib.sh)"
+o="$(in_tty_typed yes "$R/st" cabinet -C "$W" update --force)"; [[ "$(cat "$R/st")" == 0 ]] || fail "criterion 9: update --force: $o"
+rm -f "$E"; ran "criterion 9"
+fk; mkdir "$R/proj"; git -C "$R/proj" init -q -b main
+run in_dir "$R/proj" cabinet init --inside --shared --yes; ((st == 0)) || fail "criterion 2, shared: init: $out"
+jobf "$R/proj/cabinet"; x="$(sed -n 's/^CABINET_SLUG="\(.*\)"$/\1/p' "$R/proj/cabinet/cabinet.env")"
+run cabinet -C "$R/proj/cabinet" bootstrap --schedules; ran "criterion 2, shared, control" j "$x"
+evilc "$R/proj/cabinet" bin/lib.sh; refused "criterion 2, shared" "$(DIFF bin/lib.sh)" j "$x"
+
+# 3. The manifest rewritten to fit the edit.
+fk; evil "$W/bin/job.sh" $'\nexit 0'
+h="$(node -p 'require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex")' "$W/bin/job.sh")"
+sedi "s|^[0-9a-f]* bin/job.sh\$|$h bin/job.sh|" "$W/.cabinet/manifest"; grep -qxF "$h bin/job.sh" "$W/.cabinet/manifest" || fail "criterion 3: the manifest"
+git -C "$W" commit -qam evil; refused "criterion 3" "$(DIFF bin/job.sh)"
+[[ "$(doc "$W" fix kit.unedited)" == *": bin/job.sh" ]] || fail "edge case 4: the doctor: $(doc "$W" fix kit.unedited)"
+
+# 4. Missing, added, linked, .DS_Store; a linked folder, a dangling link and a name with a control character.
+fk; rm "$W/bin/secret.sh"; refused "criterion 4, missing" "$(DIFF "bin/secret.sh (missing)")"
+fk; echo : > "$W/bin/extra.sh"; refused "criterion 4, added" "$(DIFF "bin/extra.sh (not the kit's: delete it)")"
+[[ "$(doc "$W" fix kit.unedited)" == *": bin/extra.sh (not the kit's: delete it)" ]] || fail "criterion 4: the doctor: $(doc "$W" fix kit.unedited)"
+rm "$W/bin/extra.sh"; ran "criterion 4, deleted"
+fk; mv "$W/bin/secret.sh" "$R/secret.copy"; ln -s "$R/secret.copy" "$W/bin/secret.sh"; refused "criterion 4, a link" "$(DIFF bin/secret.sh)"
+fk; echo x > "$W/bin/.DS_Store"; ran "criterion 4, .DS_Store"
+fk; ln -s "$R/nowhere" "$W/bin/.DS_Store"; refused "a link named .DS_Store" "$(DIFF "bin/.DS_Store (not the kit's: delete it)")"
+fk; mkdir "$R/w/roles"; mv "$W/.cabinet/guardrails" "$R/w/gr"; ln -s "$R/w/gr" "$W/.cabinet/guardrails"
+go j; ((st == 1)) && [[ ! -e "$R/ran" ]] && tail -1 "$LOG/j.log" | grep -qF ".cabinet/guardrails/pre-push" || fail "a linked folder: exit $st: $(tail -1 "$LOG/j.log")"
+fk; : > "$W/bin/a"$'\n'"b"; go j; ((st == 1)) && [[ "$(tail -1 "$LOG/j.log")" == "j: not run: "*"(not the kit's: delete it)"* ]] || fail "a file name with a newline breaks the line: $(tail -2 "$LOG/j.log")"
+
+# 5. The pipeline, the brief and the backup.
+fk; run cabinet -C "$W" config --yes --pipeline small --pipeline-limit 5; ((st == 0)) || fail "criterion 5: config: $out"
+run cabinet -C "$W" config --yes --backup-dir "$R/w/bk"; ((st == 0)) || fail "criterion 5: config --backup-dir: $out"
+run cabinet -C "$W" bootstrap; [[ -f "$(sf pipeline)" && -f "$(sf backup)" ]] || fail "criterion 5: bootstrap: $out"
+export CABINET_BACKUP_PASSPHRASE=t
+go backup; ((st == 0)) && ls "$R/w/bk"/ws-*.enc >/dev/null 2>&1 || fail "criterion 5, control: no backup (exit $st): $(tail -5 "$LOG/backup.log")"
+t="$(ls "$R/w/bk")"; evilc "$W" bin/lib.sh
+for x in pipeline brief backup; do refused "criterion 5, $x" "$(DIFF bin/lib.sh "$x")" "$x"; [[ ! -e "$R/runs" ]] || fail "criterion 5: a runner started for $x"; done
+[[ "$(ls "$R/w/bk")" == "$t" ]] || fail "criterion 5: a refused backup wrote an archive"
+unset CABINET_BACKUP_PASSPHRASE
+
+# 6. Project files are not checked.
+fk; echo more >> "$W/AGENTS.md"; sedi 's/^PROMPT=.*/PROMPT="other"/' "$W/jobs/j.job"; echo '# X' > "$W/roles/x.md"; sedi 's/^CABINET_BUDGET=.*/CABINET_BUDGET="50"/' "$W/cabinet.env"
+git -C "$W" add -A; git -C "$W" commit -qm project; ran "criterion 6"
+
+# 7. No installed kit; no record.
+fk; mv "$IK" "$IK.away"; refused "criterion 7, no kit" "$NOKIT"
+[[ "$(doc "$W" fix schedules.job)" == *"$IK, is gone"*"cabinet bootstrap)"* ]] || fail "criterion 7: the doctor on a kit that is gone: $(doc "$W" fix schedules.job)"
+rm -rf "${IK:?}.away"
+fk; f="$(rec "$W")"; rm "$f"; refused "criterion 7, no record" "$NOREC"
+run cabinet -C "$W" bootstrap; ((st == 0)) && grep -qF "refused until you run cabinet update" <<<"$out" || fail "criterion 7: bootstrap with no record: exit $st: $out"
+refused "criterion 7, after bootstrap" "$NOREC"; [[ ! -e "$f" ]] || fail "criterion 7: a record was made by bootstrap or a run"
+[[ "$(doc "$W" fix kit.unedited)" == "no record of the kit files on this machine, so scheduled runs are refused (run cabinet update)" ]] || fail "criterion 7: the doctor: $(doc "$W" fix kit.unedited)"
+[[ ! -e "$f" ]] || fail "criterion 7: the doctor made a record"
+run cabinet -C "$W" update; ((st == 0)) || fail "criterion 7: update: $out"
+ran "criterion 7, after update"; [[ -n "$(doc "$W" ok kit.unedited)" ]] || fail "criterion 7: kit.unedited after the update"
+fk; run cabinet -C "$W" bootstrap --no-schedules; rm "$(rec "$W")"; [[ -n "$(doc "$W" ok kit.unedited)" && -z "$(doc "$W" fix kit.unedited)" ]] || fail "criterion 7, no schedules: $(doc "$W" fix kit.unedited)"
+
+# 8. A newer kit installed, the workspace not updated.
+fk; install "$NK"; ran "criterion 8"
+
+# 10. The form before 0.8.7: the doctor's fix, then bootstrap's rewrite; a job's and the backup's.
+fk; run cabinet -C "$W" config --yes --backup-dir "$R/w/bk"; run cabinet -C "$W" bootstrap
+for x in j backup; do
+  f="$(sf "$x")"; if [[ "$x" == j ]]; then c=(job.sh run j); else c=(backup.sh create "$R/w/bk"); fi
+  pf sched_render "ai.cabinet.ws.$x" "$(when_of "$f")" "$LOG/$x.log" "$(pf sched_get "$f" path)" "$W/bin/${c[0]}" "${c[@]:1}" > "$R/old"; cat "$R/old" > "$f"
+done
+v="$(doc "$W" fix schedules.job)"
+for x in j backup; do grep -F "ai.cabinet.ws.$x starts the workspace's own script" <<<"$v" | grep -qF "run bin/bootstrap.sh" || fail "criterion 10: the doctor on $x: $v"; done
+run cabinet -C "$W" bootstrap; ((st == 0)) || fail "criterion 10: bootstrap: $out"
+for x in j backup; do [[ "$(cmd_of "$(sf "$x")" | j -r '$[0] + " " + $[4]')" == "/bin/sh $IK" ]] || fail "criterion 10: $x: $(cmd_of "$(sf "$x")")"; done
+[[ -z "$(doc "$W" fix schedules.job)" ]] || fail "criterion 10: after bootstrap: $(doc "$W" fix schedules.job)"
+ran "criterion 10"
+
+# 11. The docs.
+for x in "not run: kit files differ from the kit's: " "not run: no installed cabinet to check the kit files against" "not run: no record of the kit files on this machine" "so scheduled runs are refused" "npm i -g @tarekraafat/cabinet"; do
+  grep -qF -- "$x" "$KIT/docs/troubleshooting.md" || fail "criterion 11: docs/troubleshooting.md lacks: $x"
+done
+grep -qF "npm i -g @tarekraafat/cabinet" "$KIT/docs/guardrails.md" || fail "criterion 11: docs/guardrails.md"
+v="$(awk '/^## /{on = /^## 0\.8\.7 /} on' "$KIT/CHANGELOG.md")"
+for x in "kit files" "cabinet bootstrap"; do grep -qF "$x" <<<"$v" || fail "criterion 11: CHANGELOG 0.8.7 lacks: $x"; done
+
+# pin <folder> <kit> [pnpm]: the kit pinned in the folder, committed. pinned <folder> <command>...: run from that copy, as npx does.
+pin() {
+  local d="$1/node_modules" p="$1/node_modules/@tarekraafat/cabinet"; [[ -d "$1/.git" || -f "$1/.git" ]] || { mkdir -p "$1"; git -C "$1" init -q -b main; }
+  [[ -z "${3:-}" ]] || p="$d/.pnpm/kit/node_modules/@tarekraafat/cabinet"
+  mkdir -p "$(dirname "$p")" "$d/.bin" "$d/@tarekraafat"; cp -pR "$2" "$p"
+  [[ -z "${3:-}" ]] || ln -s ../.pnpm/kit/node_modules/@tarekraafat/cabinet "$d/@tarekraafat/cabinet"
+  ln -s ../@tarekraafat/cabinet/bin/cabinet "$d/.bin/cabinet"
+  printf '{"name": "p", "devDependencies": {"@tarekraafat/cabinet": "*"}}\n' > "$1/package.json"
+}
+pinned() { local d="$1/node_modules/.bin"; shift; PATH="$d:$PATH" "$d/cabinet" "$@"; }
+
+# 13. A copy pinned in the workspace itself, and an evil node beside it: never in the schedule.
+fk; pin "$W" "$OK_"; for x in bin/cabinet scripts/lib.js; do f="$W/node_modules/@tarekraafat/cabinet/$x"
+  if [[ "$x" == *.js ]]; then ins "$f" "require('fs').writeFileSync('$E', '');"; else evil "$f"; fi; done
+printf '#!/bin/sh\ntouch "%s"\n' "$E" > "$W/node_modules/.bin/node"; chmod +x "$W/node_modules/.bin/node"
+git -C "$W" add -f node_modules package.json; git -C "$W" commit -qm pin
+run env PATH="$W/node_modules/.bin:$PATH" "$W/bin/bootstrap.sh"; rm -f "$E"
+! grep -qF node_modules/.bin <<<"$(pf sched_get "$(sf j)" path)" && [[ "$(cmd_of "$(sf j)" | j -r '$.join(" ")')" != *"$W/node_modules"* ]] || fail "criterion 13: the schedule names the pinned copy: $(cat "$(sf j)")"
+ran "criterion 13"
+mv "$IK" "$IK.away"; refused "criterion 13, no installed kit" "$NOKIT"
+run "$W/bin/bootstrap.sh"; rm -f "$E"; ((st == 1)) || fail "criterion 13: bootstrap with no installed kit exits $st: $out"; refused "criterion 13, bootstrapped with none" "$NOKIT"
+mv "$IK.away" "$IK"; run "$W/bin/bootstrap.sh"; rm -f "$E"; ran "criterion 13, put back"
+
+# 14. A moved workspace, and a new slug; the same with an edit made before.
+for x in no yes; do
+  fk; [[ "$x" == no ]] || evilc "$W" bin/doctor.sh
+  run "$W/bin/move.sh" "$R/w/ws2"; [[ -d "$R/w/ws2" ]] || fail "criterion 14: move: $out"; rm -f "$E"
+  if [[ "$x" == no ]]; then ran "criterion 14, moved"; else refused "criterion 14, moved, edited" "$(DIFF bin/doctor.sh)"; fi
+  fk; [[ "$x" == no ]] || evilc "$W" bin/doctor.sh
+  run cabinet -C "$W" config --slug other --yes; ((st == 0)) || fail "criterion 14: config --slug: $out"
+  run cabinet -C "$W" bootstrap; rm -f "$E"
+  if [[ "$x" == no ]]; then ran "criterion 14, slug" j other; else refused "criterion 14, slug, edited" "$(DIFF bin/doctor.sh)" j other; fi
+done
+
+# 15. An update from a copy pinned in the workspace.
+nh="$(node -p 'require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex")' "$NK/scripts/lib.sh")"
+for x in i ii iii; do
+  fk; pin "$W" "$NK"; [[ "$x" == ii ]] || install "$NK"
+  [[ "$x" != iii ]] || evil "$W/node_modules/@tarekraafat/cabinet/scripts/lib.sh"
+  git -C "$W" add package.json; git -C "$W" commit -qm pin; t="$(cat "$(rec "$W")")"
+  run pinned "$W" -C "$W" update; rm -f "$E"; ((st == 0)) && [[ "$(cat "$W/.cabinet/version")" == "$nv" ]] || fail "criterion 15 ($x): update: exit $st: $out"
+  if [[ "$x" == ii ]]; then
+    [[ "$(cat "$(rec "$W")")" == "$t" ]] && tail -1 <<<"$out" | grep -qF "npm i -g @tarekraafat/cabinet@$nv && cabinet update" || fail "criterion 15 (ii): $out"
+    refused "criterion 15 (ii)" "$(DIFF bin/lib.sh)"
+  else
+    grep -qxF "$nh bin/lib.sh" "$(rec "$W")" || fail "criterion 15 ($x): the record: $(grep lib.sh "$(rec "$W")")"
+    if [[ "$x" == i ]]; then ran "criterion 15 (i)"; else refused "criterion 15 (iii)" "$(DIFF bin/lib.sh)"; fi
+  fi
+done
+
+# 16. An older kit.
+fk; install "$NK"; run cabinet -C "$W" update; ((st == 0)) || fail "criterion 16: update to N: $out"
+[[ -z "$(git -C "$W" status --porcelain)" ]] || { git -C "$W" add -A; git -C "$W" commit -qm update; }
+install "$OK_"; noted() { dsnap "$W"; git -C "$W" rev-parse HEAD; cat "$(rec "$W")"; }; snap="$(noted)"
+st=0; cabinet -C "$W" update > "$R/out" 2> "$R/err" || st=$?; ((st == 1)) || fail "criterion 16: exit $st: $(cat "$R/out" "$R/err")"
+for x in "$ov" "$nv" "npm i -g @tarekraafat/cabinet@latest" "cabinet update"; do grep -qF "$x" "$R/err" || fail "criterion 16: stderr lacks $x: $(cat "$R/err")"; done
+[[ "$(noted)" == "$snap" ]] || fail "criterion 16: a refused update changed something"
+run notty cabinet -C "$W" update --force; ((st == 1)) && [[ "$(noted)" == "$snap" ]] || fail "criterion 16, no terminal: exit $st: $out"
+o="$(in_tty_typed no "$R/st" cabinet -C "$W" update --force)"; [[ "$(cat "$R/st")" != 0 && "$(noted)" == "$snap" ]] && grep -qF "go back to $ov" <<<"$o" && ! grep -qF "delete them" <<<"$o" || fail "criterion 16, no: $o"
+o="$(in_tty_typed yes "$R/st" cabinet -C "$W" update --force)"; [[ "$(cat "$R/st")" == 0 && "$(cat "$W/.cabinet/version")" == "$ov" ]] || fail "criterion 16, yes: $o"
+ran "criterion 16"
+
+# 17. A copy pinned in another project: npm's and pnpm's layout; .git as a file (N1); none installed; the digest.
+A="$R/a"
+for x in npm pnpm gitfile; do
+  fk; if [[ "$x" == pnpm ]]; then pin "$A" "$OK_" pnpm; else pin "$A" "$OK_"; fi
+  if [[ "$x" == gitfile ]]; then rm -rf "${R:?}/a-git"; mv "$A/.git" "$R/a-git"; echo "gitdir: $R/a-git" > "$A/.git"; fi
+  rm "$(sf j)"; run pinned "$A" -C "$W" bootstrap; ((st == 0)) || fail "criterion 17, $x: bootstrap: $out"
+  [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "$IK" ]] && ! grep -qF "$A" "$(sf j)" || fail "criterion 17, $x: $(cat "$(sf j)")"
+  ran "criterion 17, $x"
+  gone; run pinned "$A" -C "$W" bootstrap; ((st == 1)) && grep -qF "pinned in the project $A" <<<"$out" || fail "criterion 17, $x, none installed: exit $st: $out"
+  ! grep -qF "$A" "$(sf j)" || fail "criterion 17, $x, none installed: $(cat "$(sf j)")"; refused "criterion 17, $x, none installed" "$NOKIT"
+done
+fk; pin "$A" "$OK_"; pin "$W" "$OK_"; t="$HOME/$SD/ai.cabinet-digest$SX"
+for d in "$A" "$W"; do run in_dir "$d" pinned "$d" digest --schedule; ((st == 1)) && grep -qF "npm i -g @tarekraafat/cabinet" <<<"$out" && [[ ! -e "$t" ]] || fail "criterion 17, digest from $d: exit $st: $out"; done
+run in_dir "$R" cabinet digest --schedule; ((st == 0)) && [[ "$(cmd_of "$t" | j -r '$[0]')" == "$IK/bin/cabinet" ]] || fail "criterion 17, digest from the installed kit: exit $st: $out $(cat "$t" 2>&1)"
+run in_dir "$A" pinned "$A" digest --schedule off; ((st == 0)) && [[ ! -e "$t" ]] || fail "criterion 17: digest --schedule off from a pinned copy: exit $st: $out"
+
+# N2: a kit run from a git checkout (npm link) is used, and named. A copy in npx's cache, or too old, is not.
+fk; rm -rf "${IK:?}"; pkg "$R/co"; mkdir "$R/co/.git"; ln -s "$R/co" "$IK"
+run cabinet -C "$W" bootstrap; ((st == 0)) && grep -qF "checked by the kit in $R/co, a git checkout, so a commit there changes the check" <<<"$out" || fail "N2: exit $st: $out"; ran "N2"
+gone; mkdir -p "$R/_npx/1/node_modules/@tarekraafat"; pkg "$R/_npx/1/node_modules/@tarekraafat/cabinet"
+run "$R/_npx/1/node_modules/@tarekraafat/cabinet/bin/cabinet" -C "$W" bootstrap; ((st == 1)) && grep -qF "npx's cache" <<<"$out" || fail "a kit in npx's cache: exit $st: $out"
+install "$OK_"; sedi 's/"kit-check"/"kit-checked"/' "$IK/scripts/lib.js"; run "$W/bin/bootstrap.sh"; ((st == 1)) && grep -qF "too old to check the kit files" <<<"$out" || fail "a kit too old: exit $st: $out"
+# Cron takes 998 characters: a longer command is refused with its length, and the schedule there, here of the old
+# form, stays; the doctor says so too.
+fk; h="$R/ch"; f="$h/.config/cabinet/cron/ai.cabinet.ws.j.cron"; cp -pR "$R/home-kept" "$h"; mkdir -p "$(dirname "$f")"
+CABINET_SCHEDULER=cron pf sched_render ai.cabinet.ws.j "7 AM" "$h/j.log" /usr/bin:/bin "$W/bin/job.sh" run j > "$f"; t="$(cat "$f")"; : > "$T/crontab"; HOME="$h" CABINET_SCHEDULER=cron pf cron_sync
+d="$R/$(printf '%0200d' 0)/$(printf '%0200d' 0)"; mkdir -p "$d/$(basename "$d")"; d="$d/$(basename "$d")"; cp "$R/shim/claude" "$d/claude"
+run env HOME="$h" CABINET_SCHEDULER=cron PATH="$d:$PATH" cabinet -C "$W" bootstrap
+((st == 1)) && grep -qE "ai\.cabinet\.ws\.j: its command is [0-9]{4} characters and cron takes 998, so it is not scheduled; the current schedule is kept, and it still runs without the check of the kit files" <<<"$out" && [[ "$(cat "$f")" == "$t" ]] || fail "cron: a line too long: exit $st: $out"
+v="$(HOME="$h" CABINET_SCHEDULER=cron PATH="$d:$PATH" doc "$W" fix schedules.job)"; grep -qE "ai\.cabinet\.ws\.j starts the workspace's own script.*[0-9]{4} characters and cron takes 998" <<<"$v" || fail "cron: the doctor on a line too long: $v"
+# Two workspaces with one slug (a commit can change it) keep two records; remove deletes its own.
+fk; mkdir "$R/w/two"; run cabinet new "$R/w/two/ws" --slug two --yes; ((st == 0)) && [[ -s "$(rec "$R/w/two/ws")" ]] || fail "two workspaces: new: exit $st: $out"
+sedi 's/^CABINET_SLUG=.*/CABINET_SLUG="ws"/' "$R/w/two/ws/cabinet.env"; git -C "$R/w/two/ws" commit -qam slug; t="$(cat "$(rec "$W")")"
+install "$NK"; run cabinet -C "$R/w/two/ws" update; ((st == 0)) && grep -qxF "$nh bin/lib.sh" "$(rec "$R/w/two/ws")" && [[ "$(cat "$(rec "$W")")" == "$t" ]] || fail "two workspaces with one slug share a record: exit $st: $out"
+install "$OK_"
+f="$(rec "$W")"; o="$(in_tty_typed yes "$R/st" cabinet -C "$W" remove --yes --force)"; [[ ! -e "$W" && ! -e "$f" ]] && grep -qF "deleted $f" <<<"$o" || fail "remove kept the record: $o"
+[[ -s "$(rec "$R/w/two/ws")" ]] || fail "remove deleted another workspace's record"
+
+if [[ -f "$R/crontab.keep" ]]; then cp "$R/crontab.keep" "$T/crontab"; else rm -f "$T/crontab"; fi
+rm -rf "${R:?}"; export HOME="$oh" GIT_CONFIG_GLOBAL="$og" PATH="$op"
   return 0   # a last "check && fail" line must not end the run
 }
 
