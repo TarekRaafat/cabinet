@@ -462,6 +462,9 @@ secrets_hook() {
 # The hooks bootstrap gives the pass-through stub in the global hooks folder, and the doctor checks:
 # one list for both. Not push-to-checkout or fsmonitor-watchman: git changes its behavior when those merely exist.
 PASSTHROUGH_HOOKS="applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit commit-msg post-commit post-checkout post-merge post-rewrite pre-auto-gc reference-transaction post-index-change sendemail-validate"
+# Where bootstrap places the MCP gate, whatever core.hooksPath says, and the matcher of its Claude Code entry: read by
+# bootstrap and the doctor alike.
+MCP_GATE="$HOME/.config/git/hooks/cabinet-mcp-gate.js" MCP_MATCHER='mcp__.*'
 # Every file bootstrap places in the global hooks folder: the stubs, the kit's own hooks and their helpers.
 # Antigravity's write_file denies name each one (agy_rules), since its rules hold on an exact path only: a file
 # bootstrap starts placing there is added here in the same change, so it gets its deny.

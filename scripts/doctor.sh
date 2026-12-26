@@ -230,7 +230,12 @@ missing="$(json -s "$deny_missing" ~/.claude/settings.json "$K/guardrails/claude
 # The MCP, file-tool and read denies (claude-tools.json) count too; the per-repo .git/config ones are this machine's.
 m2="$(json -s "$deny_missing" ~/.claude/settings.json "$K/guardrails/claude-tools.json" 2>/dev/null || echo all)"
 [[ "$missing" == all || "$m2" == all ]] && missing=all || missing=$((missing + m2))
-[[ "$missing" == 0 ]] && ok guardrails.claude "Claude Code denies push and publish" || bad guardrails.claude "Claude Code is missing $missing deny rule(s) (run bin/bootstrap.sh)"
+# The MCP gate's hook: the entry bootstrap writes (hook-merge in lib.js), and the gate it runs, the kit's byte for byte.
+mcp_gate=0
+node "$LIBJS" hook-merge claude ~/.claude/settings.json "$MCP_MATCHER" "$MCP_GATE" --check 2>/dev/null && cmp -s "$K/guardrails/cabinet-mcp-gate.js" "$MCP_GATE" && mcp_gate=1
+if [[ "$missing" != 0 ]]; then bad guardrails.claude "Claude Code is missing $missing deny rule(s) (run bin/bootstrap.sh)"
+elif ((mcp_gate == 0)); then bad guardrails.claude "Claude Code has no working MCP gate hook in ~/.claude/settings.json (run bin/bootstrap.sh)"
+else ok guardrails.claude "Claude Code denies push and publish"; fi
 # Codex, agy and Gemini CLI: every kit rule, counted in the file (an older copy lacks the newer ones); Codex is also asked itself.
 if [[ -e ~/.codex/rules/default.rules ]] || command -v codex >/dev/null; then
   missing="$(node "$LIBJS" rules-missing codex ~/.codex/rules/default.rules "$K/guardrails/codex-default.rules" 2>/dev/null || echo all)"
@@ -294,7 +299,12 @@ if command -v grok >/dev/null; then
   # Grok takes its rules from ~/.claude/settings.json; ask Grok itself what it loaded.
   gi="$(cd "$WS" && grok inspect --json 2>/dev/null)"
   if json -e --arg f "$HOME/.claude/settings.json" '$.permissions.sources.some((s) => s.startsWith($f))' <<<"$gi" >/dev/null 2>&1 \
-     && json -e '$.permissions.skipped.length == 0' <<<"$gi" >/dev/null 2>&1; then ok guardrails.grok "Grok loads the Claude Code rules"
+     && json -e '$.permissions.skipped.length == 0' <<<"$gi" >/dev/null 2>&1; then
+    # Its MCP denies and the gate are claimed only when all of them are there, and no setting turns the hooks off.
+    if ((mcp_gate)) && json -e -s '((a, b) => a.disableAllHooks !== true && list(obj(b.permissions).deny).every((r) => !r.startsWith("mcp__") || list(obj(a.permissions).deny).includes(r)))(obj($[0]), obj($[1]))' \
+      ~/.claude/settings.json "$K/guardrails/claude-tools.json" >/dev/null 2>&1; then
+      ok guardrails.grok "Grok loads the Claude Code rules, and applies their MCP denies and the MCP gate (probed on Grok 1.0.92)"
+    else ok guardrails.grok "Grok loads the Claude Code rules"; fi
   else bad guardrails.grok "Grok does not load the rules in ~/.claude/settings.json (check: grok inspect)"; fi
 fi
 if command -v opencode >/dev/null; then

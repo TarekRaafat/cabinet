@@ -10318,10 +10318,10 @@ local GATE="$KIT/guardrails/cabinet-mcp-gate.js"
 # Every Rule 1 row that held, from the owner's probes (22 Nov 2026: H-20261122-14's rule-1-probes-2.md, H-20261122-18's
 # probe-agy-c1.tsv and session-steps.md): a, c, g (Claude Code's MCP, file and read denies; github-mcp-server v2.2.0's
 # tool list), f1p (a plain command(...) prefix deny in the kit's run line), f2 to f5 (Antigravity's mcp(...),
-# write_file(...) and read_file(...) denies and its hook, each in a run and in a session) and f6. Docs only: b (Claude
-# Code held; the Grok row was not run, ADR-034), f1 (a regex deny let its command run), f7 (a user deny did not hold
+# write_file(...) and read_file(...) denies and its hook, each in a run and in a session) and f6; from 27 Nov 2026
+# (H-20261127-04, Claude Code 2.1.332 and Grok 1.0.92) b, Claude Code's hook, Grok's row with it. Docs only: f1 (a regex deny let its command run), f7 (a user deny did not hold
 # beside --settings), f8, h1, h2 and every d and e row. Each criterion runs the branch HOLDS picks.
-local HOLDS=" a c f1p f2 f3 f4 f5 f6 g "
+local HOLDS=" a b c f1p f2 f3 f4 f5 f6 g "
 has() { [[ "$HOLDS" == *" $1 "* ]]; }
 psum() { node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex"))' "$1"; }
 mkdir -p "$PH" "$PB" "$PT"
@@ -10374,6 +10374,35 @@ j -e '$.permissions.allow[0] == "mcp__github__merge_pull_request" && $.hooks.Pre
 L hook-merge claude "$f.new" 'mcp__.*' "$P" --check || fail "E10: the kit's entry is not found once added"
 ! L hook-merge claude "$f" 'mcp__.*' "$P" --check || fail "E10: the entry is found where it is not"
 L hook-merge claude "$f.new" 'mcp__.*' "$P" > "$f.2"; [[ "$(j -c '$' "$f.new")" == "$(j -c '$' "$f.2")" ]] || fail "E10: a second merge changed the file"
+# N1 and N4 (ADR-040): Claude Code's entry counts only whole (matcher, command, type) and once. A hook of the kit's
+# from another home folder, with another matcher or doubled, is replaced where it stands; a hook of the owner's stays,
+# in its entry. An entry is matcher=hooks: N and O this home's and another home's kit hook, X the owner's, Y the kit's
+# command as the owner changed it, N- one with no type.
+n1() {  # n1 <PreToolUse before> <after>
+  node -e 'const [f, n, o, ...l] = process.argv.slice(1), c = { N: n, O: o, X: "true", Y: n.replace(" || exit 2", "") };
+    l.forEach((s, i) => require("node:fs").writeFileSync(f + i, JSON.stringify({ env: {}, hooks: { Stop: [], PreToolUse: s.split(" ").map((e) => {
+      const [matcher, hs] = e.split("="); return { matcher, hooks: hs.split(",").map((h) => (h === "N-" ? { command: n } : { type: "command", command: c[h] })) }; }) } })));' \
+    "$T/p2-n1." "node '/h/new/.config/git/hooks/cabinet-mcp-gate.js' claude || exit 2" "node '/h/o'\\''ld/.config/git/hooks/cabinet-mcp-gate.js' claude || exit 2" "$1" "$2"
+  local g=/h/new/.config/git/hooks/cabinet-mcp-gate.js s=0 w=1
+  [[ "$1" != "$2" ]] || w=0
+  L hook-merge claude "$T/p2-n1.0" 'mcp__.*' "$g" --check || s=$?
+  ((s == w)) || fail "N1 [$1]: --check gave $s, wanted $w"
+  L hook-merge claude "$T/p2-n1.0" 'mcp__.*' "$g" > "$T/p2-n1.out"
+  [[ "$(j -c '$' "$T/p2-n1.out")" == "$(j -c '$' "$T/p2-n1.1")" ]] || fail "N1 [$1]: wanted $2, got $(j -c '$.hooks' "$T/p2-n1.out")"
+  L hook-merge claude "$T/p2-n1.out" 'mcp__.*' "$g" --check || fail "N1 [$1]: the merged file does not pass --check"
+}
+n1 'mcp__.*=N' 'mcp__.*=N'
+n1 'Bash=X mcp__.*=X,N' 'Bash=X mcp__.*=X,N'
+n1 'Bash=X mcp__.*=O Edit=X' 'Bash=X mcp__.*=N Edit=X'
+n1 'mcp__.*=O mcp__.*=N' 'mcp__.*=N'
+n1 'mcp__.*=N Bash=X mcp__.*=O' 'mcp__.*=N Bash=X'
+n1 'mcp__.*=O mcp__.*=O' 'mcp__.*=N'
+n1 'mcp__.*=N mcp__.*=N' 'mcp__.*=N'
+n1 'mcp__github__.*=N' 'mcp__.*=N'
+n1 'mcp__.*=N-' 'mcp__.*=N'
+n1 'mcp__.*=X,O' 'mcp__.*=X mcp__.*=N'
+n1 'Bash=X,N Edit=X' 'Bash=X Edit=X mcp__.*=N'
+n1 'mcp__.*=Y' 'mcp__.*=Y mcp__.*=N'
 # The command written: the path quoted for sh -c; with no node, or no gate, it still refuses.
 c="$(j -r '$.hooks.PreToolUse[1].hooks[0].command' "$f.new")"
 st=0; form claude mcp__x__list_issues | sh -c "$c" >/dev/null 2>&1 || st=$?; ((st == 2)) || fail "criterion 4: the command with no gate file gave $st"
@@ -10479,14 +10508,14 @@ ask|git reset --hard x
 ask|git rebase x
 ask|gh pr create x"
 # Rows whose build no branch below writes yet: a change to any of them needs that build first.
-! has b && ! has f1 && ! has f7 && ! has f8 && ! has h1 && ! has h2 || fail "HOLDS changed: build and check the rows it adds"
+! has f1 && ! has f7 && ! has f8 && ! has h1 && ! has h2 || fail "HOLDS changed: build and check the rows it adds"
 git init -q "$W/lib"; printf 'lib\t-\t-\tno\n' >> "$W/repos.tsv"
 # A repo path holding [ gets its Claude Code deny with [ as ? (a glob class would miss the real folder), and no
 # Antigravity rule (its exact-path form has no escape a probe showed); one holding ( gets neither, said, since Claude
 # Code may skip a whole file with a rule it cannot parse.
 git init -q "$W/x[1]"; git init -q "$W/it's (here)"; printf 'b1\t-\t-\tno\tx[1]\nc1\t-\t-\tno\tit'"'"'s (here)\n' >> "$W/repos.tsv"
 mkdir -p "$H1/.claude" "$H1/.gemini/config" "$H1/.codex"
-printf '%s\n' '{"permissions": {"allow": ["mcp__github__merge_pull_request"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}]}}' > "$CS"
+printf '%s\n' '{"permissions": {"allow": ["mcp__github__merge_pull_request"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}]}}' > "$CS"; cp "$CS" "$T/p2-cs-before"
 # 18 (E2): the owner's own Antigravity hook, in the named form the f5 row recorded, running true.
 printf '%s\n' '{"mine": {"PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "true"}]}]}}' > "$AH1"
 printf 'approval_policy = "on-request"\n\n[mcp_servers.github]\ncommand = "true"\n' > "$H1/.codex/config.toml"; k="$(psum "$H1/.codex/config.toml")"
@@ -10507,11 +10536,21 @@ node -e 'const m = require("node:path").matchesGlob; process.exit(!m || m(proces
 ! grep -qF "it's (here)" "$CS" && ! grep -q 'x\[1\]' "$CS" || fail "Rule 4: a rule holds a path with ( or [: $(grep -F "$W" "$CS")"
 [[ "$out" == *"  $W/it's (here): its path holds a character a Claude Code rule cannot carry, so its .git/config gets no Edit or Write deny"* ]] \
   || fail "Rule 4: bootstrap did not say it's (here) gets no deny: $out"
-j -e '$.permissions.allow.length == 1 && $.permissions.allow[0] == "mcp__github__merge_pull_request" && $.hooks.PreToolUse.length == 1
+j -e '$.permissions.allow.length == 1 && $.permissions.allow[0] == "mcp__github__merge_pull_request" && $.hooks.PreToolUse.length == 2
   && $.hooks.PreToolUse[0].matcher == "Bash" && $.hooks.PreToolUse[0].hooks[0].command == "true"' "$CS" >/dev/null || fail "criterion 2: the owner's allow or hook changed: $(cat "$CS")"
-# 3 (b docs only): no mcp__.* hook entry. 1 (d, e docs only): Qwen Code, opencode and Cursor get no MCP or file entries.
-if has b; then fail "criterion 3: b holds, but its hook entry is not built"
-else ! j -e '$.hooks.PreToolUse.some((e) => e.matcher == "mcp__.*")' "$CS" >/dev/null || fail "criterion 3: a hook entry for b, which is docs only"; fi
+# 3 (b holds): exactly one mcp__.* entry, running the gate bootstrap placed; 4, through the command it wrote: a write
+# tool refused, a read let through, refused with no node on PATH and with the gate gone. One backup, of the file as it
+# was before bootstrap. 1 (d, e docs only): Qwen Code, opencode and Cursor get no MCP or file entries.
+c="$(j -r '$.hooks.PreToolUse.filter((e) => e.matcher == "mcp__.*").flatMap((e) => e.hooks).map((h) => h.command).join("\n")' "$CS")"
+[[ "$c" == "node '$HK/cabinet-mcp-gate.js' claude || exit 2" ]] || fail "criterion 3: Claude Code's hook runs: $c"
+[[ "$out" == *"added the kit's MCP gate hook to $CS"* ]] || fail "criterion 3: bootstrap did not say it added Claude Code's hook: $out"
+cr() { st=0; form claude "$1" | PATH="${2:-$PATH}" /bin/sh -c "$c" >/dev/null 2>&1 || st=$?; }
+cr mcp__github__merge_pull_request; ((st == 2)) || fail "criterion 4: Claude Code's command let a merge through ($st)"
+cr mcp__github__list_issues; ((st == 0)) || fail "criterion 4: Claude Code's command refused a read ($st)"
+cr mcp__github__list_issues /nowhere; ((st == 2)) || fail "criterion 4: Claude Code's command with no node gave $st"
+mv "$HK/cabinet-mcp-gate.js" "$T/p2-gate"; cr mcp__github__list_issues; mv "$T/p2-gate" "$HK/cabinet-mcp-gate.js"
+((st == 2)) || fail "criterion 4: Claude Code's command with the gate gone gave $st"
+cmp -s "$CS".bak.* "$T/p2-cs-before" || fail "criterion 2: not one backup holding the file as it was: $(ls "$H1/.claude")"
 for f in "$H1/.qwen/settings.json" "$H1/.config/opencode/opencode.json" "$H1/.cursor/cli-config.json"; do
   [[ ! -e "$f" ]] || ! grep -qE 'mcp__|Mcp\(|"(Edit|Write|Read)\(' "$f" || fail "criterion 1: $f holds an MCP or file entry, docs only for it"
 done
@@ -10571,7 +10610,7 @@ if has f5; then
   o="$(form agy mcp__github__merge_pull_request | sh -c "$c" 2>/dev/null)"; j -e '$.decision == "deny"' <<<"$o" >/dev/null || fail "criterion 4: bootstrap's command let a merge through: $o"
   o="$(form agy mcp__github__list_issues | sh -c "$c" 2>/dev/null)"; [[ -z "$o" ]] || fail "criterion 4: bootstrap's command refused a read: $o"
   o="$(form agy mcp__github__list_issues | PATH=/nowhere /bin/sh -c "$c" 2>/dev/null)"; j -e '$.decision == "deny"' <<<"$o" >/dev/null || fail "criterion 4: bootstrap's command with no node: $o"
-else [[ ! -e "$HK/cabinet-mcp-gate.js" ]] && j -e '!$["cabinet-mcp-gate"]' "$AH1" >/dev/null && [[ "$out" != *hooks.json* ]] || fail "criteria 3, 18: f5 docs only, but hooks.json was touched"; fi
+else j -e '!$["cabinet-mcp-gate"]' "$AH1" >/dev/null && [[ "$out" != *hooks.json* ]] || fail "criteria 3, 18: f5 docs only, but hooks.json was touched"; fi
 # 9 (h1, h2, f8 docs only): no admin folder, and no sudo line, run or printed.
 [[ -z "$(find "$H1" -type d -name admin)" && "$out" != *sudo* && "$(grep -c '^sudo ' "$T/fake.log" 2>/dev/null || true)" == "$sudo0" ]] || fail "criterion 9: an admin file or sudo"
 # 10 (i): Codex's config.toml with approval_policy set is not changed or backed up; its rules gain git credential.
@@ -10603,6 +10642,59 @@ out="$(cd "$W" && HOME="$H1" PATH="$PB:$T/shim:$PT:/usr/bin:/bin" "$F" doctor --
 j -e '$.results.some((r) => r.id == "guardrails.claude" && r.level == "fix" && r.message.includes("missing 1 deny"))' <<<"$out" >/dev/null || fail "doctor: guardrails.claude with a file deny taken out"
 j -e '$.results.some((r) => r.id == "guardrails.agy" && r.level == "fix" && r.message == "agy is missing 1 deny rule(s) in ~/.gemini/antigravity-cli/settings.json (run cabinet bootstrap)")' <<<"$out" >/dev/null \
   || fail "doctor: guardrails.agy with the gate's write_file taken out"
+# 21 and 22 (Rules 14, 15; E11, E12), in the fixture home: the doctor on Claude Code's hook and gate, and on Grok, with a
+# fake grok whose inspect names Claude Code's file. Each case starts from the files bootstrap wrote; bootstrap mends it.
+local PG="$T/p2-grok" CLOK="ok Claude Code denies push and publish" GRALL GRSOME="ok Grok loads the Claude Code rules"
+local CLBAD="fix Claude Code has no working MCP gate hook in ~/.claude/settings.json (run bin/bootstrap.sh)"
+GRALL="$GRSOME, and applies their MCP denies and the MCP gate (probed on Grok 1.0.92)"
+mkdir -p "$PG"; printf '#!/bin/sh\n[ "$1" = inspect ] && printf '"'"'{"permissions":{"sources":["%%s"],"skipped":%%s}}\\n'"'"' "$HOME/.claude/settings.json" "${FAKE_SKIP:-[]}"\nexit 0\n' > "$PG/grok"; chmod +x "$PG/grok"
+said() {  # said <case> <guardrails.claude> <guardrails.grok>: what the doctor says of each
+  local i w; out="$(cd "$W" && HOME="$H1" PATH="$PG:$PB:$T/shim:$PT:/usr/bin:/bin" "$F" doctor --json 2>/dev/null)" || true
+  for i in claude grok; do
+    [[ $i == claude ]] && w=$2 || w=$3
+    o="$(j -r --arg i "guardrails.$i" '$.results.filter((r) => r.id == $i).map((r) => r.level + " " + r.message).join("\n")' <<<"$out")"
+    [[ "$o" == "$w" ]] || fail "criteria 21, 22 ($1): guardrails.$i says: $o"
+  done
+}
+edit() { node -e 'const fs = require("node:fs"), f = process.argv[1], o = JSON.parse(fs.readFileSync(f, "utf8")); eval(process.argv[2]); fs.writeFileSync(f, JSON.stringify(o))' "$CS" "$1"; }
+local NOHOOK='o.hooks.PreToolUse = o.hooks.PreToolUse.filter((e) => e.matcher !== "mcp__.*")'
+local NODENY='o.permissions.deny = o.permissions.deny.filter((r) => r !== "mcp__github__merge_pull_request")'
+mend() {
+  (cd "$W" && HOME="$H1" PATH="$PB:$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh > "$T/p2-mend" 2>&1) || fail "criterion 22 ($1): bootstrap: $(cat "$T/p2-mend")"
+  said "$1, after bootstrap" "$CLOK" "$GRALL"
+  j -e '$.hooks.PreToolUse.length == 2 && $.hooks.PreToolUse[0].hooks[0].command == "true"' "$CS" >/dev/null || fail "criterion 22 ($1): the hooks after bootstrap: $(j -c '$.hooks' "$CS")"
+}
+mend "the deny above"
+edit "$NOHOOK"; said "the entry out" "$CLBAD" "$GRSOME"; mend "the entry out"
+rm "$HK/cabinet-mcp-gate.js"; said "the gate deleted" "$CLBAD" "$GRSOME"; mend "the gate deleted"
+echo '// x' >> "$HK/cabinet-mcp-gate.js"; said "a line added to the gate" "$CLBAD" "$GRSOME"; mend "a line added to the gate"
+edit "$NOHOOK; $NODENY"; said "the entry and a deny out" "fix Claude Code is missing 1 deny rule(s) (run bin/bootstrap.sh)" "$GRSOME"; mend "the entry and a deny out"
+edit "$NODENY"; said "a deny out" "fix Claude Code is missing 1 deny rule(s) (run bin/bootstrap.sh)" "$GRSOME"; mend "a deny out"
+edit 'const e = o.hooks.PreToolUse.find((e) => e.matcher === "mcp__.*"); e.hooks[0].command = e.hooks[0].command.replace(/\x27.*\x27/, "\x27/h/old/.config/git/hooks/cabinet-mcp-gate.js\x27")'
+said "another home's entry" "$CLBAD" "$GRSOME"; mend "another home's entry"
+edit 'o.disableAllHooks = true'; said "disableAllHooks" "$CLOK" "$GRSOME"; edit 'delete o.disableAllHooks'
+FAKE_SKIP='["Read(~/.x)"]' said "a rule skipped" "$CLOK" "fix Grok does not load the rules in ~/.claude/settings.json (check: grok inspect)"
+# S1: the gate is looked for where bootstrap places it, whatever folder the global git config names, or with none.
+printf '[core]\n\thooksPath = /nowhere\n' > "$T/p2-gc"; GIT_CONFIG_GLOBAL="$T/p2-gc" said "another hooks folder" "$CLOK" "$GRALL"
+: > "$T/p2-gc"; GIT_CONFIG_GLOBAL="$T/p2-gc" said "no hooks folder" "$CLOK" "$GRALL"
+# N3: a home with no Antigravity gets the gate and the hook too; a dry run says both and writes neither.
+local H4="$T/p2-h4" H5="$T/p2-h5"
+mkdir -p "$H4" "$H5/.claude"
+out="$(cd "$W" && HOME="$H4" PATH="$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh --dry-run 2>&1)" || true
+[[ "$out" == *"would place the MCP gate at $H4/.config/git/hooks/cabinet-mcp-gate.js"* && "$out" == *"would add the kit's MCP gate hook to $H4/.claude/settings.json"* && ! -e "$H4/.claude" && ! -e "$H4/.config/git/hooks" ]] \
+  || fail "N3: a dry run: $out"
+out="$(cd "$W" && HOME="$H4" PATH="$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh 2>&1)" || true   # the runner, agy, is not found
+[[ ! -e "$H4/.gemini" ]] && cmp -s "$GATE" "$H4/.config/git/hooks/cabinet-mcp-gate.js" || fail "N3: no gate in a home without Antigravity: $out"
+j -e '$.hooks.PreToolUse.length == 1 && $.hooks.PreToolUse[0].matcher == "mcp__.*" && $.permissions.deny.includes("mcp__github__push_files")' "$H4/.claude/settings.json" >/dev/null \
+  && [[ "$(ls "$H4/.claude")" == settings.json ]] || fail "N3: Claude Code's new file, or a backup of it: $(ls "$H4/.claude"; cat "$H4/.claude/settings.json")"
+# Rule 10: hooks in a shape the kit does not expect. The rules go in, the hook is named, the owner's hooks stay, exit 1.
+for i in '[]' '{"PreToolUse":{}}'; do
+  rm -f "$H5/.claude/"*; printf '{"hooks": %s}\n' "$i" > "$H5/.claude/settings.json"; cp "$H5/.claude/settings.json" "$T/p2-odd"
+  st=0; out="$(cd "$W" && HOME="$H5" PATH="$PB:$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh 2>&1)" || st=$?
+  ((st == 1)) && [[ "$out" == *"the hooks in $H5/.claude/settings.json are not in the shape the kit expects, left as is: correct them by hand"* && "$out" == *"== Schedules"* && "$out" != *"MCP gate hook to $H5/.claude"* ]] \
+    && [[ "$(j -c '$.hooks' "$H5/.claude/settings.json")" == "$i" ]] && j -e '$.permissions.deny.includes("mcp__github__push_files")' "$H5/.claude/settings.json" >/dev/null \
+    && cmp -s "$H5/.claude/settings.json".bak.* "$T/p2-odd" || fail "Rule 10: hooks holding $i: exit $st, $out"
+done
 # S1, agy-rules on its own: a HOME holding ( gives no file rule under it, a workspace holding [ no .git/config rule,
 # each said on stderr; the shell rules and the mcp(...) denies stay.
 mkdir -p "$T/p2-s1/h(1" "$T/p2-s1/w[1]"
@@ -10638,6 +10730,7 @@ cp "$T/p2-tools.json" "$TJ"; cp "$T/p2-agy-tools.json" "$AJ"
   || fail "fallback: exit $st, $out"
 j -e '$.permissions.deny.includes("Bash(*git credential*)") && !$.permissions.deny.some((r) => /^mcp__|^(Edit|Write|Read)\(/.test(r))' "$H2/.claude/settings.json" >/dev/null \
   && [[ "$(ls "$H2/.claude" | grep -c '^settings\.json\.bak\.')" == 1 ]] || fail "fallback: $(ls "$H2/.claude"; cat "$H2/.claude/settings.json")"
+j -e '$.hooks.PreToolUse.length == 1 && $.hooks.PreToolUse[0].matcher == "mcp__.*"' "$H2/.claude/settings.json" >/dev/null || fail "fallback: Claude Code got no MCP gate hook: $(cat "$H2/.claude/settings.json")"
 j -e '$.permissions.deny.includes("command(git credential)") && !$.permissions.deny.some((r) => /^(mcp|write_file|read_file)\(/.test(r))' "$H2/.gemini/antigravity-cli/settings.json" >/dev/null \
   || fail "fallback (agy): $(cat "$H2/.gemini/antigravity-cli/settings.json")"
 if has f5; then j -e 'Object.keys($).length == 1 && $["cabinet-mcp-gate"].PreToolUse.length == 1' "$H2/.gemini/config/hooks.json" >/dev/null \
@@ -10665,6 +10758,21 @@ cl="$(awk '/^## /{on = /^## 0\.8\.6 /} on' "$KIT/CHANGELOG.md")"   # Unreleased 
 [[ -n "$cl" ]] || fail "criterion 13: CHANGELOG has no 0.8.6 section"
 for n in "MCP denies" "mcp(github/merge_pull_request)" "file-tool denies" "read denies" "verb hook" "cabinet-mcp-gate" "Antigravity's shell rules" managed-settings.json requirements.toml; do
   grep -qF -- "$n" <<<"$cl" || fail "criterion 13: CHANGELOG's top section lacks $n"
+done
+
+# 20 (Rule 14). What the docs say of Grok and of Claude Code's hook, and the changelog.
+o="$(grep '^- \*\*Grok\*\*' <<<"$sec")"
+for n in "Grok 1.0.92" "MCP denies" "MCP gate" "in a run" "docs only" "Whether Grok applies the file and read denies is not confirmed: docs only."; do
+  [[ "$o" == *"$n"* ]] || fail "criterion 20: the docs' Grok line lacks: $n"
+done
+[[ "$(grep '^- \*\*Claude Code\*\*' <<<"$sec")" != *"docs only until Grok"* ]] || fail "criterion 20: Claude Code's line still waits for Grok"
+for n in "whether it applies these is not confirmed" "whether it applies them is docs only" "once Grok is probed" "the MCP write denies and file-tool denies for Grok"; do
+  ! grep -qF -- "$n" "$KIT/docs/guardrails.md" || fail "criterion 20: docs/guardrails.md still says: $n"
+done
+cl="$(awk '/^## /{on = /^## 0\.8\.7 /} on' "$KIT/CHANGELOG.md")"
+for n in "Grok 1.0.92" "cabinet bootstrap" "Claude Code has no working MCP gate hook"; do grep -qF -- "$n" <<<"$cl" || fail "criterion 20: CHANGELOG's 0.8.7 section lacks $n"; done
+for n in "Claude Code has no working MCP gate hook" "are not in the shape the kit expects, left as is: correct them by hand" "could not place the MCP gate at <...>, so Claude Code, Grok and Antigravity refuse every MCP call"; do
+  grep -qF -- "$n" "$KIT/docs/troubleshooting.md" || fail "criterion 22: docs/troubleshooting.md lacks: $n"
 done
 
 # 16. Part 1's IDs (its criterion 17), and guardrails.mcp, are all still in the doctor.

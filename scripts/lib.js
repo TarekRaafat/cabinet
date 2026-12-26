@@ -2702,6 +2702,9 @@ function mcpList(tool, file) {
 // Antigravity a deny decision on stdout. --check exits 0 when the entry is there and 1 when not; otherwise the file
 // is printed with the entry added (unchanged when it is there). A missing file is {}. Exit 4: not JSON, or a shape
 // the kit does not expect (hooks or PreToolUse of another type, "cabinet-mcp-gate" holding something else).
+// Claude Code's entry is there only as exactly one hook of the kit's, of type "command", under the matcher given. Any
+// other hook of the kit's (its exact command with another home folder, restored from another machine, or a narrowed
+// matcher) is replaced where it stands, never doubled; one beside a hook of the owner's leaves that entry alone.
 function hookMerge(kind, file, matcher, gate, check) {
   const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   if ((kind !== "claude" && kind !== "agy") || matcher === undefined || !gate) die("usage: node lib.js hook-merge claude|agy <file> <matcher> <gate path> [--check]", 2);
@@ -2728,9 +2731,26 @@ function hookMerge(kind, file, matcher, gate, check) {
     list = named ? named.PreToolUse : [];
     put = (l) => ({ ...o, "cabinet-mcp-gate": { PreToolUse: l } });
   }
-  const there = list.some(ours);
+  let there = list.some(ours), next = there ? list : [...list, entry];
+  if (kind === "claude") {
+    const form = /^node '(?:[^']|'\\'')*\/\.config\/git\/hooks\/cabinet-mcp-gate\.js' claude \|\| exit 2$/;
+    const kits = (h) => isObj(h) && typeof h.command === "string" && (h.command === command || form.test(h.command));
+    const of = (e) => (isObj(e) && Array.isArray(e.hooks) ? e.hooks.filter(kits) : []);
+    there = list.flatMap(of).length === 1 && list.some((e) => ours(e) && e.matcher === matcher && of(e)[0].type === "command");
+    if (!there) {
+      let placed = false;
+      next = [];
+      for (const e of list) {
+        if (!of(e).length) { next.push(e); continue; }
+        const rest = e.hooks.filter((h) => !kits(h));
+        if (rest.length) next.push({ ...e, hooks: rest });
+        else if (!placed) { next.push(entry); placed = true; }
+      }
+      if (!placed) next.push(entry);
+    }
+  }
   if (check === "--check") process.exit(there ? 0 : 1);
-  process.stdout.write(JSON.stringify(there ? o : put([...list, entry]), null, 2) + "\n");
+  process.stdout.write(JSON.stringify(there ? o : put(next), null, 2) + "\n");
 }
 
 // tool-rules <shell rules> <tool rules> <folder>...: Claude Code's permissions snippet for this machine, printed for

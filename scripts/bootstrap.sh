@@ -79,26 +79,45 @@ write_into() {
 # change (json --exact: 1.0, 1e3, a number beyond a double, a whole-number key), is never rewritten.
 json_ok() { [[ ! -f "$1" ]] || json --exact -e '$' "$1" >/dev/null 2>&1; }
 
-# Union-merge a {permissions:{deny,ask}} snippet into a JSON settings file.
-merge_permissions() {
-  local snippet=$1 target=$2 missing made=0
+# Union-merge a {permissions:{deny,ask}} snippet into a JSON settings file. With a gate path (Claude Code's file), the
+# kit's MCP gate hook too (hook-merge in lib.js), in the same write: one backup, and never one half without the other.
+# When the file's hooks have a shape the kit does not expect, the rules still go in and the hook is named.
+merge_permissions() {  # merge_permissions <snippet> <file> [<gate path>]
+  local snippet=$1 target=$2 gate=${3:-} missing made=0 st=0
   [[ -f "$snippet" ]] || return 0
   json_ok "$target" || { echo "  $target is not plain JSON, or a rewrite would change one of its values, left as is: add the rules in $snippet by hand"; failures=1; return 0; }
   missing="$(json -s '((a, b) => ["deny", "ask"].map((k) => list(b[k]).filter((x) => !list(a[k]).includes(x)).length).reduce((x, y) => x + y))
     (obj(obj($[0]).permissions), obj(obj($[1]).permissions))' "$target" "$snippet" 2>/dev/null)" \
     || missing="$(json 'list(obj($.permissions).deny).length + list(obj($.permissions).ask).length' "$snippet")"
-  [[ "$missing" == "0" ]] && return 0
-  if ((DRY)); then echo "  would add $missing permission rule(s) to $target"; return 0; fi
+  if [[ -n "$gate" ]]; then
+    node "$LIBJS" hook-merge claude "$target" "$MCP_MATCHER" "$gate" --check 2>/dev/null || st=$?
+    ((st == 1)) || gate=""   # 0: there already
+    ((st < 2)) || { echo "  the hooks in $target are not in the shape the kit expects, left as is: correct them by hand, then run cabinet bootstrap again to add the kit's MCP gate hook (docs/guardrails.md, \"Outside the shell\")"; failures=1; }
+  fi
+  [[ "$missing" == "0" && -z "$gate" ]] && return 0
+  if ((DRY)); then
+    [[ "$missing" == "0" ]] || echo "  would add $missing permission rule(s) to $target"
+    [[ -z "$gate" ]] || echo "  would add the kit's MCP gate hook to $target"
+    return 0
+  fi
   [[ -f "$target" ]] || { mkdir -p "$(dirname "$target")"; echo '{}' > "$target"; made=1; }
   ((made)) || backup "$target" || return 0
-  write_into "$target" json json -s '((a, b) => ({...obj($[0]), permissions: {...a, ...Object.fromEntries(["deny", "ask"].map((k) =>
-      [k, [...list(a[k]), ...list(b[k]).filter((x) => !list(a[k]).includes(x))]]))}}))(obj(obj($[0]).permissions), obj(obj($[1]).permissions))' \
-    "$target" "$snippet" && echo "  added $missing permission rule(s) to $target"
+  write_into "$target" json merged_permissions "$snippet" "$target" "$gate" || return 0
+  [[ "$missing" == "0" ]] || echo "  added $missing permission rule(s) to $target"
+  [[ -z "$gate" ]] || echo "  added the kit's MCP gate hook to $target"
   return 0
 }
+# merged_permissions <snippet> <file> <gate path or nothing>: the file's new content, for merge_permissions.
+merged_permissions() {
+  local t rc=0; t="$(mktemp)" || return 1
+  { json -s '((a, b) => ({...obj($[0]), permissions: {...a, ...Object.fromEntries(["deny", "ask"].map((k) =>
+      [k, [...list(a[k]), ...list(b[k]).filter((x) => !list(a[k]).includes(x))]]))}}))(obj(obj($[0]).permissions), obj(obj($[1]).permissions))' \
+    "$2" "$1" > "$t" && if [[ -n "$3" ]]; then node "$LIBJS" hook-merge claude "$t" "$MCP_MATCHER" "$3"; else cat "$t"; fi; } || rc=1
+  rm -f "$t"; return $rc
+}
 
-# Add the kit's PreToolUse entry for the MCP gate to a hooks file (hook-merge in lib.js), beside every hook already
-# there, with the same steps as merge_permissions: a file that is not plain JSON or not in the shape the kit expects
+# Add the kit's PreToolUse entry for the MCP gate to Antigravity's hooks file (hook-merge in lib.js), beside every hook
+# already there, with the same steps as merge_permissions: a file that is not plain JSON or not in the shape the kit expects
 # is left as is and named, nothing changes when the entry is there, and a backup comes first.
 merge_hook() {  # merge_hook claude|agy <file> <matcher> <gate path>
   local kind=$1 target=$2 matcher=$3 gate=$4 st=0
@@ -274,6 +293,13 @@ if cmp -s "$G/pre-push" "$hooks/pre-push" && ! cmp -s "$G/cabinet-push-gate.js" 
   if ((DRY)); then echo "  would place the push gate's helper at $hooks/cabinet-push-gate.js"
   else cp "$G/cabinet-push-gate.js" "$hooks/cabinet-push-gate.js.cabinet-new" && mv -f "$hooks/cabinet-push-gate.js.cabinet-new" "$hooks/cabinet-push-gate.js" && echo "  placed the push gate's helper at $hooks/cabinet-push-gate.js"; fi
 fi
+# The MCP gate, beside it (inside the folder the file denies cover), before any hook that runs it is written: Claude
+# Code's, which Grok reads too, and Antigravity's.
+if ! cmp -s "$G/cabinet-mcp-gate.js" "$MCP_GATE"; then
+  if ((DRY)); then echo "  would place the MCP gate at $MCP_GATE"
+  else mkdir -p "$hooks" && cp "$G/cabinet-mcp-gate.js" "$MCP_GATE.cabinet-new" && mv -f "$MCP_GATE.cabinet-new" "$MCP_GATE" && echo "  placed the MCP gate at $MCP_GATE" ||
+    { echo "  could not place the MCP gate at $MCP_GATE, so Claude Code, Grok and Antigravity refuse every MCP call: run cabinet bootstrap again"; failures=1; }; fi
+fi
 # The credit hook as released: v3 in 0.2.0 and 0.2.1, v4 in 0.3.0; v5 and v6 only on main before 0.3.1, never in
 # a package, listed since machines that build the kit run them; v7 in 0.3.1 to 0.4.0; v8 in 0.4.1 to 0.8.2. Add the current one's here when it changes.
 kit_hook prepare-commit-msg "credit hook" "credit roles cannot add their line, runs are not refused an amend, and foreign attribution is not refused," \
@@ -311,18 +337,19 @@ fi
 
 echo "== Claude Code"
 # The shell rules, and the MCP, file-tool and read denies of claude-tools.json with one for each repo's .git/config
-# on this machine (tool-rules in lib.js), in one merge, so the file gets one backup. Grok reads the same file.
+# on this machine (tool-rules in lib.js), and the MCP gate's hook, in one merge, so the file gets one backup. Grok
+# reads the same file.
 cl_dirs=()
 while IFS= read -r d; do cl_dirs+=("$d"); done < <(printf '%s\n' "$WS"; repo_dirs)
 # A folder tool-rules leaves out, and why it could not read a file, come on its stderr and are printed.
 cl_snip="$(mktemp)" cl_err="$(mktemp)"
 if node "$LIBJS" tool-rules "$G/claude-permissions.json" "$G/claude-tools.json" "${cl_dirs[@]}" > "$cl_snip" 2> "$cl_err"; then
-  merge_permissions "$cl_snip" "$HOME/.claude/settings.json"
+  merge_permissions "$cl_snip" "$HOME/.claude/settings.json" "$MCP_GATE"
   sed 's/^/  /' "$cl_err"
 else
   echo "  the kit's MCP and file rules could not be read, so only its shell rules were added: run cabinet bootstrap again"; failures=1
   sed 's/^/    /' "$cl_err"
-  merge_permissions "$G/claude-permissions.json" "$HOME/.claude/settings.json"
+  merge_permissions "$G/claude-permissions.json" "$HOME/.claude/settings.json" "$MCP_GATE"
 fi
 rm -f "$cl_snip" "$cl_err"
 
@@ -389,13 +416,8 @@ if [[ -d "$HOME/.gemini/antigravity-cli" ]] || command -v agy >/dev/null; then
     merge_permissions "$G/agy-permissions.json" "$HOME/.gemini/antigravity-cli/settings.json"
   fi
   rm -f "$ag_snip" "$ag_err"
-  # The MCP gate, beside the push gate's helper (inside the folder the file denies cover), then its hook entry.
-  if ! cmp -s "$G/cabinet-mcp-gate.js" "$hooks/cabinet-mcp-gate.js"; then
-    if ((DRY)); then echo "  would place the MCP gate at $hooks/cabinet-mcp-gate.js"
-    else mkdir -p "$hooks" && cp "$G/cabinet-mcp-gate.js" "$hooks/cabinet-mcp-gate.js.cabinet-new" && mv -f "$hooks/cabinet-mcp-gate.js.cabinet-new" "$hooks/cabinet-mcp-gate.js" && echo "  placed the MCP gate at $hooks/cabinet-mcp-gate.js" ||
-      { echo "  could not place the MCP gate at $hooks/cabinet-mcp-gate.js, so Antigravity refuses every MCP call: run cabinet bootstrap again"; failures=1; }; fi
-  fi
-  merge_hook agy "$HOME/.gemini/config/hooks.json" '' "$hooks/cabinet-mcp-gate.js"
+  # The MCP gate's hook entry (the gate itself: "Git push gate", above).
+  merge_hook agy "$HOME/.gemini/config/hooks.json" '' "$MCP_GATE"
 fi
 
 echo "== Gemini CLI"
