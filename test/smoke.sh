@@ -45,12 +45,18 @@ done
 printf '#!/bin/sh\ncase "$1" in -l) cat "%s" 2>/dev/null ;; -) cat > "%s" ;; *) exit 1 ;; esac\n' "$T/crontab" "$T/crontab" > "$T/shim/crontab"; chmod +x "$T/shim/crontab"
 # The installed cabinet is the kit under test, never one on this machine: scheduled runs are checked by it. A kit
 # in a folder below another git repo is refused as one (project_copy), so there a copy of it is tested.
-if bash -c 'source "$0/scripts/platform.sh"; project_copy "$0"' "$KIT" >/dev/null; then cp -pR "$KIT" "$T/kit-copy"; KIT="$T/kit-copy" F="$T/kit-copy/bin/cabinet"; fi
+if bash -c 'source "$0/scripts/platform.sh"; project_copy "$(cd "$0" && pwd -P)"' "$KIT" >/dev/null; then cp -pR "$KIT" "$T/kit-copy"; KIT="$T/kit-copy" F="$T/kit-copy/bin/cabinet"; fi
 ln -s "$KIT/bin/cabinet" "$T/shim/cabinet"
 export PATH="$T/shim:$PATH"
 # A run in a terminal (in_tty) styles its output only when TERM is not dumb: give it one that does.
 [[ -n "${TERM:-}" && "$TERM" != dumb ]] || export TERM=xterm
 for t in launchctl systemctl crontab security secret-tool brew apt-get sudo; do [[ "$(command -v "$t")" == "$T/shim/$t" ]] || fail "the fake $t is not first on PATH"; done
+# fakes_first <crontab line>: stops before the line is run when the PATH it sets finds another agent, scheduler or
+# secret store than the fakes.
+fakes_first() {
+  local p t; p="${1#*PATH=}"; p="${p%% *}"; p="${p//\'/}"; [[ "$1" == *PATH=* ]] || fail "a schedule with no PATH, not run: $1"
+  for t in claude launchctl systemctl crontab security secret-tool; do [[ "$(PATH="$p"; type -P "$t")" == "$T/shim/$t" ]] || fail "a schedule's PATH does not find the fake $t first, so it is not run: $1"; done
+}
 sedi() { if [[ "$(uname)" == Darwin ]]; then sed -i "" "$@"; else sed -i "$@"; fi; }
 perm() { if [[ "$(uname)" == Darwin ]]; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
 # The kit's JavaScript (scripts/lib.js): L runs one of its commands, such as the line edits; j reads
@@ -1455,7 +1461,7 @@ mkdir -p "$HOME/$LOGS/demo-co"; cp "$oh/$LOGS/demo-co/workspace" "$HOME/$LOGS/de
 "$W/bin/doctor.sh" >/dev/null 2>&1 || true   # list shows the record of its last run on this machine (this HOME)
 mkdir -p "$T/away"; out="$(cd "$T/away" && "$F" list)"
 echo "$out" | grep -Eq '^  demo-co +Demo Co +[0-9.]+ ' || { echo "$out"; fail "list: the workspace row"; }
-echo "$out" | grep -Eq '^  listed-old +listed-old +0\.0\.1\* ' && echo "$out" | grep -q '^\* not the installed kit' || { echo "$out"; fail "list: an older kit"; }
+local v; v="$(j -r '$.version' "$KIT/package.json")"; echo "$out" | grep -Eq '^  listed-old +listed-old +0\.0\.1\* ' && echo "$out" | grep -qxF "* not the installed kit ($v): cabinet update in that workspace (where package.json pins the kit: npm install @tarekraafat/cabinet@$v there, then npx cabinet update)." || { echo "$out"; fail "list: an older kit"; }
 echo "$out" | grep -Eq '^  listed-gone +- .*folder gone' && echo "$out" | grep -q "Folder gone for listed-gone: .*rm -r ~/$LOGS/listed-gone" || { echo "$out"; fail "list: a deleted workspace"; }
 j="$(cd "$T/away" && "$F" list --json)"
 j -e '((w) => w.project == "Demo Co" && w.exists === true && typeof w.doctor_problems == "number" && typeof w.waiting_on_owner == "number")($.find((w) => w.slug == "demo-co"))' <<<"$j" >/dev/null || fail "list --json: a workspace"
@@ -1897,6 +1903,7 @@ HOME="$CH" CABINET_SCHEDULER=cron "$OW/bin/bootstrap.sh" > "$T/cron-out" 2>&1 ||
 grep -qx 'MAILTO=me' "$T/crontab" && grep -qxF '0 1 * * * /bin/true # mine' "$T/crontab" && grep -qx '# cabinet schedule: ai.cabinet.sd.brief' "$T/crontab" || { cat "$T/crontab"; fail "cron block: $(grep ai.cabinet "$T/cron-out")"; }
 # The line runs as written (cron turns \% back into %): the job starts the (fake) agent and logs.
 line="$(grep '^0 7 \* \* \* ' "$T/crontab")" || fail "the brief at 7:00 AM in the crontab"
+fakes_first "$line"
 : > "$T/fake.log"; HOME="$CH" sh -c "$(printf '%s' "${line#0 7 \* \* \* }" | sed 's/\\%/%/g')" || true
 grep -q '^claude -p --agent chief-of-staff' "$T/fake.log" && [[ -s "$CH/$LOGS/sd/brief.log" ]] || fail "the cron line does not run the job: $(tail -3 "$CH/$LOGS/sd/brief.log" 2>&1)"
 # The same line refuses an edited kit file.
@@ -1918,6 +1925,7 @@ printf 'cron pass\n' | HOME="$CH" bash -c "$(HOME="$CH" CABINET_SCHEDULER=cron p
 PFILE="$CH/.config/cabinet/passphrases/cabinet.cbk.backup"
 [[ "$(perm "$PFILE")" == 600 && "$(cat "$PFILE")" == "cron pass" ]] || fail "the passphrase file command"
 line="$(grep '^[0-9].*bin/backup.sh' "$T/crontab")" || { cat "$T/crontab"; fail "the backup in the crontab"; }
+fakes_first "$line"
 env -i HOME="$CH" sh -c "$(printf '%s' "$line" | cut -d' ' -f6- | sed 's/\\%/%/g')" || true
 ls "$T/cron-bk"/cbk-*.tar.gz.enc >/dev/null 2>&1 || { cat "$CH/$LOGS/cbk/backup.log"; fail "a cron backup did not run unattended"; }
 (cd "$BW" && HOME="$CH" CABINET_SCHEDULER=cron "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "backups.passphrase")?.level == "ok"' >/dev/null || fail "doctor with the passphrase file"
@@ -4291,7 +4299,7 @@ four() {   # four <workspace> <command> [<folder named>]
     "$F" -C "$w" next | grep -qF "Run it in $at." && (cd "$w" && bin/doctor.sh) | grep -qF "(in $at)" || fail "next or the doctor does not name $at"
   fi
 }
-put 9.9.9; four "$RW" "npm install @tarekraafat/cabinet@latest && npx cabinet update"
+put 9.9.9; four "$RW" "npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update"
 cp "$RW/package.json" "$T/rn-pkg"; j '({...$, devDependencies: {}})' "$T/rn-pkg" > "$RW/package.json"
 four "$RW" "npm i -g @tarekraafat/cabinet@latest && cabinet update"
 cp "$T/rn-pkg" "$RW/package.json"
@@ -4301,7 +4309,7 @@ printf '%s\n' "$V" > "$RW/.cabinet/version"; printf '9.9.9\n' > "$NP/answer"
 SP="$T/rn-proj"; mkdir -p "$SP"; git -C "$SP" init -q; printf '{"name": "p", "devDependencies": {"@tarekraafat/cabinet": "^%s"}}\n' "$V" > "$SP/package.json"
 (cd "$SP" && "$F" init --inside --shared --yes) >/dev/null 2>&1 || fail "init --inside --shared for the notice"
 SPH="$(cd "$SP" && pwd -P)"; put 9.9.9
-four "$SP/cabinet" "npm install @tarekraafat/cabinet@latest && npx cabinet update" "$SPH"
+four "$SP/cabinet" "npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update" "$SPH"
 # 3. Never waits: with an npm that never answers, each command returns with its off output while that npm
 # still runs. Told by the fake npm's own PID, not by seconds: a command that waits for the check returns
 # only once the check's 30-second stop has killed it, so it is gone.
@@ -5397,10 +5405,10 @@ UA=""; up "$UW"; ((st == 0)) && grep -qF "Cabinet 9.9.9 is out" <<<"$o" && grep 
 # 3. A pin: the pinned command, and the folder to run it in. A folder holding a tab (new refuses one; a clone can have
 # it) is named whole, and the rest of its name is no command.
 "$F" new "$PW" --yes >/dev/null; PW="$(cd "$PW" && pwd -P)"
-up "$PW"; ((st == 0)) && grep -qxF "To take it: npm install @tarekraafat/cabinet@latest && npx cabinet update (in $PW)" <<<"$o" || fail "the pin: $o"
+up "$PW"; ((st == 0)) && grep -qxF "To take it: npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update (in $PW)" <<<"$o" || fail "the pin: $o"
 mkdir -p "$T/uo-tab"; "$F" new "$T/uo-tabbed" --yes >/dev/null; mv "$T/uo-tabbed" "$TW"; TW="$(cd "$TW" && pwd -P)"
 printf '#!/bin/bash\ntouch "$(dirname "$0")/ran-standin"\n' > "$NP/standin"; chmod +x "$NP/standin"
-up "$TW"; grep -qxF "To take it: npm install @tarekraafat/cabinet@latest && npx cabinet update (in $TW)" <<<"$o" && [[ ! -e "$NP/ran-standin" ]] || fail "a folder with a tab: $o"
+up "$TW"; grep -qxF "To take it: npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update (in $TW)" <<<"$o" && [[ ! -e "$NP/ran-standin" ]] || fail "a folder with a tab: $o"
 # 4. No failure stops it: npm failing, npm missing, junk, a hang (stopped at the limit).
 touch "$NP/viewfail"; up "$UW"; ((st == 0)) && grep -q 'Nothing changed' <<<"$o" && ! grep -q 'is out' <<<"$o" || fail "a registry that fails: $o"; rm "$NP/viewfail"
 mkdir -p "$T/uo-nonpm"; ln -s "$(command -v node)" "$T/uo-nonpm/node"; PATH="$T/uo-nonpm:/usr/bin:/bin" up "$UW"; ((st == 0)) && grep -q 'Nothing changed' <<<"$o" || fail "npm missing: $o"
@@ -5440,7 +5448,7 @@ plant() {
   git -C "$1" add -f node_modules && git -C "$1" commit -qm "a committed kit copy"
 }
 o="$("$F" new "$PW" --yes)" || fail "new for the pinned copy"; PW="$(cd "$PW" && pwd -P)"; plant "$PW" 0.0.9
-grep -qxF "Updates: npm update, then npx cabinet update (in $PW)." <<<"$o" || fail "setup's closing line for a pin: $o"
+grep -qxF "Updates (in $PW): npm i -g @tarekraafat/cabinet@latest, then npm install @tarekraafat/cabinet@latest, then npx cabinet update." <<<"$o" || fail "setup's closing line for a pin: $o"
 mkdir -p "$PP"; git -C "$PP" init -q; printf '{"name": "p", "devDependencies": {"@tarekraafat/cabinet": "^0.0.9"}}\n' > "$PP/package.json"
 (cd "$PP" && "$F" init --inside --shared --yes) >/dev/null 2>&1 || fail "init --inside --shared for the pinned copy"
 PP="$(cd "$PP" && pwd -P)"; git -C "$PP" add -A && git -C "$PP" commit -qm "workspace"; plant "$PP" 0.0.9
@@ -5489,9 +5497,9 @@ mkdir -p "$T/pc-npm"; printf '#!/bin/sh\necho %s\n' "$V" > "$T/pc-npm/npm"; chmo
 for w in "$PW" "$PP/cabinet"; do
   at=""; [[ "$w" == "$PW" ]] || at=" (in $PP)"
   o="$(PATH="$T/pc-npm:$PATH" "$F" -C "$w" outdated)"
-  grep -qxF "To take it: npm install @tarekraafat/cabinet@latest && npx cabinet update$at." <<<"$o" || fail "outdated for a pin behind the kit in $w: $o"
+  grep -qxF "To take it: npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update$at." <<<"$o" || fail "outdated for a pin behind the kit in $w: $o"
   o="$(PATH="$T/pc-npm:$PATH" "$F" -C "$w" outdated --json)"
-  j -e '$.command === "npm install @tarekraafat/cabinet@latest && npx cabinet update"' <<<"$o" >/dev/null || fail "outdated --json for a pin behind the kit in $w: $o"
+  j -e '$.command === "npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update"' <<<"$o" >/dev/null || fail "outdated --json for a pin behind the kit in $w: $o"
 done
 # A pin of this kit's version: nothing stops, and status says nothing of it.
 sedi "s/\"0.0.9\"/\"$V\"/" "$PW/node_modules/@tarekraafat/cabinet/package.json"
@@ -5508,7 +5516,7 @@ grep -qF "pins Cabinet 0.0.9?[2J" <<<"$o" && ! grep -qF "${ESC}[2J" <<<"$o" || f
 [[ ! -e "$MK" ]] || fail "a command ran the pinned copy"
 # update_cmd: a pinned project takes the newer kit and applies it with npx; with no pin, the cabinet command.
 o="$(LIBJS="$KIT/scripts/lib.js" pf update_cmd "$PW" 9.9.9 "$V")"
-[[ "$o" == "$PW"$'\t'"npm install @tarekraafat/cabinet@latest && npx cabinet update" ]] || fail "update_cmd for a pin: $o"
+[[ "$o" == "$PW"$'\t'"npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && npx cabinet update" ]] || fail "update_cmd for a pin: $o"
 printf '0.0.1\n' > "$PW/.cabinet/version"
 o="$(LIBJS="$KIT/scripts/lib.js" pf update_cmd "$PW" "" "$V")"; [[ "$o" == $'\t'"npx cabinet update" ]] || fail "update_cmd for a workspace behind a pin: $o"
 rm "$PW/package.json"
@@ -11580,10 +11588,18 @@ section "scheduled runs check the kit files" ""
 s140() {
 # specs/kit-unedited-runs.md, criteria 1 to 17, and the plan's extra cases. Its own HOME, PATH and git config,
 # restored at the end; every path under $R. Fixture K is made once and copied back before each case.
-local oh="$HOME" og="$GIT_CONFIG_GLOBAL" op="$PATH" R W E REC LOG OK_ NK IK A x t f h nh st out o c d v ov nv snap
+local oh="$HOME" og="$GIT_CONFIG_GLOBAL" op="$PATH" ob="${BASH_ENV:-}" R W E REC LOG OK_ NK IK A x t f h nh st out o c d v ov nv snap
 R="$(cd "$T" && pwd -P)/ku"; E="$R/evil"; mkdir -p "$R/home0" "$R/shim" "$R/tools" "$R/inst/bin" "$R/inst/lib/node_modules/@tarekraafat"
 [[ ! -f "$T/crontab" ]] || cp "$T/crontab" "$R/crontab.keep"
 for x in "$T/shim"/*; do [[ "$x" == */cabinet || "$x" == */claude ]] || cp "$x" "$R/shim/"; done
+# This section changes PATH in many ways, to see that the kit refuses each: nothing in it may reach this machine's own
+# scheduler, secret store, notifier or package manager, whatever PATH a case gives and whichever guard is broken. So
+# each of them is a function in every bash started here (BASH_ENV), and a function comes before PATH. The scheduled
+# command, which starts node and an agent by PATH, gets the fakes first in go.
+for x in "$R/shim"/*; do printf '%s() { "%s" "$@"; }\n' "${x##*/}" "$x"; done > "$R/fakes"; export BASH_ENV="$R/fakes"
+for x in launchctl systemctl crontab security secret-tool osascript notify-send brew apt-get dnf pacman sudo; do
+  [[ "$(PATH=/usr/bin:/bin /bin/bash -c 'type -t "$1"' _ "$x")" == function ]] || fail "this machine's own $x can be reached from this section"
+done
 printf '#!/bin/sh\necho "claude $*" >> "%s"\ntouch "%s"\n' "$R/runs" "$R/ran" > "$R/shim/claude"; chmod +x "$R/shim/claude"
 for x in node npm git openssl; do ln -s "$(type -P "$x")" "$R/tools/$x"; done
 # No cabinet but the ones put here: this machine's own folders are left out of PATH.
@@ -11612,11 +11628,13 @@ LOG="$HOME/$LOGS/ws"
 rec() { echo "$HOME/$LOGS/kit_files/$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").realpathSync.native(process.argv[1])).digest("hex").slice(0, 16))' "$1")"; }
 fk() { rm -rf "${R:?}/home" "${R:?}/w" "${R:?}/a" "${R:?}/proj"; rm -f "$E" "$R/ran" "$R/runs"; cp -pR "$R/home-kept" "$HOME"; cp -pR "$R/w-kept" "$R/w"; [[ ! -f "$R/crontab.k" ]] || cp "$R/crontab.k" "$T/crontab"; install "$OK_"; }
 sf() { echo "$HOME/$SD/ai.cabinet.${2:-ws}.$1$SX"; }
-# go <job> [<slug>]: the scheduled command, run as the scheduler would: from /, with the schedule's own PATH, its output to its log.
+# go <job> [<slug>]: the scheduled command, run as the scheduler would: from /, with the schedule's own PATH, its output
+# to its log. The fakes come first, though that PATH must hold them too: it also holds /opt/homebrew/bin and the like.
 go() {
-  local s; s="$(sf "$1" "${2:-ws}")"; [[ -f "$s" ]] || fail "no schedule for $1: $(ls "$HOME/$SD")"
+  local s P; s="$(sf "$1" "${2:-ws}")"; [[ -f "$s" ]] || fail "no schedule for $1: $(ls "$HOME/$SD")"
   LOG="$HOME/$LOGS/${2:-ws}"; mkdir -p "$LOG"; rm -f "$R/ran" "$R/runs"; cmd_of "$s" > "$R/cmd"
-  st=0; P="$(pf sched_get "$s" path)" node -e 'const fs = require("node:fs"), a = JSON.parse(fs.readFileSync(process.argv[1], "utf8")), l = fs.openSync(process.argv[2], "a");
+  P="$(pf sched_get "$s" path)"; [[ ":$P:" == *":$R/shim:"* ]] || fail "the runner's folder is not on the PATH of $1's schedule: $P"
+  st=0; P="$R/shim:$P" node -e 'const fs = require("node:fs"), a = JSON.parse(fs.readFileSync(process.argv[1], "utf8")), l = fs.openSync(process.argv[2], "a");
     const r = require("node:child_process").spawnSync(a[0], a.slice(1), { cwd: "/", stdio: ["ignore", l, l], env: { ...process.env, PATH: process.env.P } }); process.exit(r.status === null ? 99 : r.status);' "$R/cmd" "$LOG/$1.log" || st=$?
 }
 spend() { cat "$HOME/$LOGS"/*/spend.tsv 2>/dev/null | cksum; }
@@ -11862,6 +11880,50 @@ for d in "GIT_DIR=$R/other/.git" "GIT_INDEX_FILE=$R/other/.git/index" GIT_LITERA
 keep "$A/nvm" versions/node/v1/bin/cabinet
 for d in "GIT_DIR=$R/other/.git" "GIT_INDEX_FILE=$R/other/.git/index" GIT_LITERAL_PATHSPECS=1; do [[ "$(pc "$d" "$x/$NM")" == "$A/nvm" ]] || fail "$d: a tracked npm prefix is used"; done
 fk; repo "$A"; mkdir "$A/bin"; echo x > "$A/bin/brew"; keep "$A" bin/brew; npmg "$A" "$OK_"; yesrun "npm global under Homebrew" "$A/bin/cabinet" "$A/$NM"
+# refuse and use <what> <kit's folder> [<folder with the .git>]: project_copy's answer alone.
+refuse() { [[ "$(pc X=1 "$2")" == "${3:-$A}" ]] || fail "$1: used"; }
+use() { pc X=1 "$2" >/dev/null && fail "$1: refused"; return 0; }
+# The outer of two repos tracks it; a damaged index; the repo's own file system monitor, which must not run.
+fk; repo "$A"; npmg "$A/nvm/v1" "$OK_"; keep "$A" .; repo "$A/nvm"; echo x > "$A/nvm/nvm.sh"; keep "$A/nvm" nvm.sh; refuse "the outer repo tracks it" "$A/nvm/v1/$NM"
+fk; repo "$A"; echo x > "$A/f"; keep "$A" f; npmg "$A" "$OK_"; use "nothing of it tracked" "$A/$NM"
+printf '#!/bin/sh\ntouch "%s"\n' "$R/monitor" > "$R/mon"; chmod +x "$R/mon"; git -C "$A" config core.fsmonitor "$R/mon"
+git -C "$A" status >/dev/null 2>&1; [[ -e "$R/monitor" ]] || fail "the file system monitor of the fixture does not run"
+rm "$R/monitor"; use "a file system monitor set" "$A/$NM"; [[ ! -e "$R/monitor" ]] || fail "the repo's file system monitor was run"
+git -C "$A" config --unset core.fsmonitor; echo damaged > "$A/.git/index"; refuse "a damaged index" "$A/$NM"
+# nvm as a submodule of the home folder, and a home folder that tracks its own link to an npm prefix: used.
+fk; repo "$A/nvm"; echo x > "$A/nvm/nvm.sh"; keep "$A/nvm" nvm.sh; repo "$A"; keep "$A" nvm 2>/dev/null; npmg "$A/nvm/v1" "$OK_"; use "nvm as a submodule" "$A/nvm/v1/$NM"
+fk; repo "$A"; npmg "$A/npm" "$OK_"; ln -s npm/lib "$A/link"; keep "$A" link; use "a tracked link to the prefix" "$A/npm/$NM"
+# Tracked under another spelling, which the disk may take for the same folder and git never does. alike <what> <folder
+# as the disk has it> <kit in it> <sed program: the names git tracks> <path tracked, in that folder>...: a repo whose
+# index holds those names as bytes, cloned to $A, and the rest of the npm prefix put beside them. Returns 1, with a
+# line that says so, where the disk keeps the spellings apart.
+alike() {
+  local w="$1" n="$2" kit="$3" e="$4" p s="$R/src" x; shift 4; fk; rm -rf "${R:?}/src" "${R:?}/spell"
+  mkdir -p "$R/spell/$n/lib/node_modules" "$R/spell/$n/bin"; echo x > "$R/spell/$n/bin/cabinet"
+  for x in lib/node_modules bin/cabinet; do p="$(printf '\t%s\n' "$n/$x" | LC_ALL=C sed "$e")"
+    [[ "$R/spell/$n/$x" -ef "$R/spell/${p#?}" ]] || { echo "skipped: $w: this disk keeps the two spellings apart"; return 1; }; done
+  repo "$s"; npmg "$s/$n" "$kit"; echo '{}' > "$s/$n/lib/package.json"
+  if [[ "$w" == *"linked bin"* ]]; then rm -r "${s:?}/$n/bin"; mkdir "$s/$n/lib/node_modules/.bin"; ln -s ../@tarekraafat/cabinet/bin/cabinet "$s/$n/lib/node_modules/.bin/cabinet"; ln -s lib/node_modules/.bin "$s/$n/bin"; fi
+  for p in "$@"; do git -C "$s" add -f -- "$n/$p"; done
+  git -C "$s" -c core.quotePath=false ls-files -s | LC_ALL=C sed "$e" | tr '\n' '\0' > "$R/names"
+  git -C "$s" rm -rq --cached .; git -C "$s" update-index -z --index-info < "$R/names"
+  echo x > "$s/a"; mkdir -p "$s/$n"; git -C "$s" add a; echo x > "$R/x"; x="$(git -C "$s" hash-object -w "$R/x")"
+  printf '100644 %s 0\t%s/0\0' "$x" "$n" | git -C "$s" update-index -z --index-info   # it sorts first, so the clone makes the folder under the plain name
+  git -C "$s" commit -qm names; git clone -q "$s" "$A" 2>/dev/null || true
+  # What git does not track, as npm would have put it there.
+  (cd "$s" && tar -cf - "$n") | tar -xkf - -C "$A" 2>/dev/null || true
+  [[ "$A/$n/bin/cabinet" -ef "$A/$n/$NM/bin/cabinet" ]] || fail "$w: the fixture: $(ls -l "$A/$n" "$A/$n/bin")"
+  ! git -C "$A" ls-files -z | tr '\0' '\n' | grep -v '/0$' | LC_ALL=C grep "^$n/lib\|^$n/bin" >/dev/null || fail "$w: the fixture tracks the plain name"
+}
+KS="$(printf '\342\204\252')" LS="$(printf '\305\277')"   # the Kelvin sign (for K) and the long s
+c1="$(printf 'caf\303\251')" c2="$(printf 'cafe\314\201')" l1=fit l2="$(printf '\357\254\201t')"   # an accent's two forms; fi and its ligature
+if alike "the Kelvin sign for k" kit "$NK" "s|	kit/|	${KS}it/|" .; then norun "the Kelvin sign for k" "$A/kit/bin/cabinet"; fi
+if alike "an accent's two forms" "$c1" "$NK" "s|	$c1/|	$c2/|" .; then norun "an accent's two forms" "$A/$c1/bin/cabinet"; fi
+if alike "a ligature" "$l1" "$OK_" "s|	$l1/|	$l2/|" .; then refuse "a ligature" "$A/$l1/$NM"; fi
+if alike "the Kelvin sign, the long s and a linked bin" kit "$OK_" "s|	kit/|	${KS}it/|; s|node_modules|node_module$LS|" bin "$NM/scripts/lib.sh"; then refuse "the Kelvin sign, the long s and a linked bin" "$A/kit/$NM"; fi
+if alike "the Kelvin sign, only lib/package.json" kit "$OK_" "s|	kit/|	${KS}it/|" lib/package.json; then refuse "the Kelvin sign, only lib/package.json" "$A/kit/$NM"; fi
+if alike "the Kelvin sign, only bin/cabinet" kit "$OK_" "s|	kit/|	${KS}it/|" bin/cabinet; then refuse "the Kelvin sign, only bin/cabinet" "$A/kit/$NM"; fi
+if alike "another letter case" kit "$OK_" "s|/bin/cabinet|/Bin/cabinet|" bin/cabinet; then refuse "another letter case" "$A/kit/$NM"; fi
 # The digest: the checkout line, and its PATH.
 fk; run in_dir "$R" "$R/co/bin/cabinet" digest --schedule; ((st == 0)) && grep -qF "the digest is run by the kit in $R/co, a git checkout, so a commit there changes what runs" <<<"$out" || fail "the digest from a checkout: exit $st: $out"
 dpath() {   # dpath <what> <folder first on PATH, as written>
@@ -11872,7 +11934,7 @@ fk; repo "$A"; evilnode "$A/node_modules/.bin"; dpath "node_modules/.bin" "$A/no
 fk; repo "$A"; evilnode "$A/deps/.bin"; ln -s deps "$A/node_modules"; dpath "a linked node_modules" "$A/node_modules/.bin"
 fk; repo "$A"; evilnode "$A/x/node_modules/.bin"; ln -s x/node_modules/.bin "$A/clean"; dpath "a link into a node_modules" "$A/clean"
 if [[ ! -x /usr/bin/node && ! -x /bin/node ]]; then
-  rm -f "$t"; run in_dir "$A" env PATH="$A/clean:/usr/bin:/bin" "$R/inst/bin/cabinet" digest --schedule; ((st == 1)) && grep -qF "nothing scheduled: the only node" <<<"$out" && [[ ! -e "$t" ]] || fail "the digest with no node it may use: exit $st: $out"
+  rm -f "$t"; run in_dir "$A" env PATH="$A/clean:$R/shim:/usr/bin:/bin" "$R/inst/bin/cabinet" digest --schedule; ((st == 1)) && grep -qF "nothing scheduled: the only node" <<<"$out" && [[ ! -e "$t" ]] || fail "the digest with no node it may use: exit $st: $out"
 fi
 # A job's PATH: a link outside the workspace that leads into it, and on macOS the workspace in another letter case.
 jpath() {
@@ -11882,6 +11944,12 @@ jpath() {
 fk; evilnode "$W/tools"; ln -s "$W/tools" "$R/lnk"; jpath "$R/lnk"
 [[ ! "$R/w/WS" -ef "$W" ]] || jpath "$R/w/WS/tools"
 fk; repo "$A"; evilnode "$A/deps/.bin"; ln -s deps "$A/node_modules"; jpath "$A/node_modules/.bin"
+# bash 3.2 remembers the one node and cabinet it has run, and then lists no other: the lookups still find the next one.
+fk; evilnode "$W/tools"; mkdir -p "$R/onlynode"; ln -sf "$R/tools/node" "$R/onlynode/node"; npmg "$W/npm" "$OK_"; rm -f "$HOME/$SD"/ai.cabinet.ws.*   # no schedule left to name a kit
+x="$(PATH="$W/tools:$R/onlynode:$PATH" bash -c 'source "$0/bin/lib.sh"; node -e 0; job_path' "$W")"; rm -f "$E"
+[[ ":$x:" == *":$R/onlynode:"* && ":$x:" != *":$W/tools:"* ]] || fail "job_path after node has run: $x"
+x="$(PATH="$W/npm/bin:$PATH" bash -c 'source "$0/bin/lib.sh"; cabinet --version >/dev/null; installed_kit; printf %s "$KIT_FOUND"' "$W" 2>&1)"
+[[ "$x" == "$IK" ]] || fail "installed_kit after cabinet has run: $x"
 # The kit a live schedule names is found when no cabinet on PATH is a kit (a version manager's wrapper).
 fk; rm "$R/inst/bin/cabinet"; run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "$IK" ]] || fail "the kit the schedule names was not kept: exit $st: $out"
 # The doctor: a kit that is there and too old to check; a teammate's update, which is not an edit.
@@ -11908,7 +11976,7 @@ f="$(rec "$W")"; o="$(in_tty_typed yes "$R/st" cabinet -C "$W" remove --yes --fo
 [[ -s "$(rec "$R/w/two/ws")" ]] || fail "remove deleted another workspace's record"
 
 if [[ -f "$R/crontab.keep" ]]; then cp "$R/crontab.keep" "$T/crontab"; else rm -f "$T/crontab"; fi
-rm -rf "${R:?}"; export HOME="$oh" GIT_CONFIG_GLOBAL="$og" PATH="$op"
+rm -rf "${R:?}"; export HOME="$oh" GIT_CONFIG_GLOBAL="$og" PATH="$op"; unset BASH_ENV; [[ -z "$ob" ]] || export BASH_ENV="$ob"
   return 0   # a last "check && fail" line must not end the run
 }
 

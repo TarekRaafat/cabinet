@@ -3,7 +3,7 @@
 //
 //   node lib.js <command> <args>...    (the scripts call it through js() in lib.sh)
 //
-// Commands: settings, mcp-config, mcp-list, runs, approval-id, show-command, ws-facts, delete-plan, kit-map, kit-record, kit-check, verdict-origin, hard-write, handoff-entry, handoff-archive, handoff-rows, owner-case, readiness, build-commits, push-check, model-check, version-newer, release-latest, version-check, latest-write, spec-check, spec-released, spec-record, manual, inside-file, json, changelog-render, and the line edits and helpers below.
+// Commands: settings, mcp-config, mcp-list, runs, approval-id, show-command, ws-facts, delete-plan, kit-map, kit-record, kit-check, npm-free, verdict-origin, hard-write, handoff-entry, handoff-archive, handoff-rows, owner-case, readiness, build-commits, push-check, model-check, version-newer, release-latest, version-check, latest-write, spec-check, spec-released, spec-record, manual, inside-file, json, changelog-render, and the line edits and helpers below.
 "use strict";
 // Node 18 or newer (package.json, engines): an older Node cannot run the scripts' expressions, so
 // say so plainly instead of failing on a syntax error. CABINET_TEST_NODE_VERSION stands in for the
@@ -1694,6 +1694,45 @@ function kitPlan(ws, kit, kitFormat, force, dry) {
   }
   return decideKit(lines, writes, removes, notes, force, dry, text !== "", { ws, kit, man, next }, back, kv);
 }
+// npm-free <folder with a .git> <npm prefix>: exit 0 only when that repo tracks nothing of the kit npm installed there:
+// no path it tracks is, on disk, the prefix's lib, bin or bin/cabinet, nor lies in that lib or bin/cabinet. Compared by
+// device and inode, never by name: a disk can take several spellings for one folder (letter case, look-alike letters),
+// which git tells apart. Anything that cannot be read is a no.
+function gitTracksNpm(top, prefix) {
+  const id = (p) => {   // the file itself, never through a link; "" when it is not there
+    try { const s = fs.lstatSync(p, { bigint: true }); return s.dev + ":" + s.ino; }
+    catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return ""; throw e; }
+  };
+  const lib = id(prefix + "/lib"), bin = id(prefix + "/bin"), cab = id(prefix + "/bin/cabinet");
+  if (!lib || !bin || !cab) return true;
+  // Nothing the repo or the environment sets may turn the answer: no GIT_ variable, no file system monitor.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const r = spawnSync("git", ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "--git-dir=" + top + "/.git", "--work-tree=" + top + "/",
+    "ls-files", "-z", "--full-name", "--", ":(top)"], { cwd: top + "/", env, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 * 1024 });
+  if (r.status !== 0 || r.error) return true;
+  const base = Buffer.from(top + "/"), seen = new Set();
+  for (let i = 0, e; i < r.stdout.length; i = e + 1) {
+    e = r.stdout.indexOf(0, i);
+    if (e < 0) return true;
+    const p = r.stdout.subarray(i, e);
+    const at = id(Buffer.concat([base, p]));
+    if (at && (at === lib || at === bin || at === cab)) return true;
+    for (let j = p.lastIndexOf(47); j > 0; j = p.lastIndexOf(47, j - 1)) {   // each folder above it, once
+      const d = p.subarray(0, j), key = d.toString("latin1");
+      if (seen.has(key)) break;
+      seen.add(key);
+      const f = id(Buffer.concat([base, d]));
+      if (f && (f === lib || f === cab)) return true;
+    }
+  }
+  return false;
+}
+function npmFree(top, prefix) {
+  let tracked = true;
+  try { tracked = gitTracksNpm(top, prefix); } catch { /* unreadable: tracked */ }
+  process.exit(tracked ? 1 : 0);
+}
+
 // kit-record <log root> <ws> [<kit>]: the path of this machine's record of the workspace's kit files, what a
 // scheduled run compares them with (kit-check). It is outside every workspace and git, and named by the
 // workspace's real path as the disk spells it, never by its slug, which a commit can change. With <kit> it is
@@ -2838,7 +2877,7 @@ const COMMANDS = {
   "backup-seal": backupSeal, "backup-open": backupOpen,
   settings, "mcp-config": mcpConfig, "mcp-list": mcpList, "hook-merge": hookMerge, "tool-rules": toolRules, "agy-rules": agyRules, "approval-id": approvalId, "show-command": showCommand, "ws-facts": wsFacts,
   "delete-plan": deletePlan,
-  "kit-map": kitMap, "kit-record": kitRecord, "kit-check": kitCheck,
+  "kit-map": kitMap, "kit-record": kitRecord, "kit-check": kitCheck, "npm-free": npmFree,
   "rules-missing": rulesMissingCmd, "rules-add": rulesAdd, "toml-top": tomlTop, "verdict-origin": verdictOrigin,
   "hard-write": hardWrite, "handoff-entry": handoffEntry, "handoff-archive": handoffArchive, "handoff-rows": handoffRows, "build-commits": buildCommits, "owner-case": (to) => process.stdout.write(ownerCase(to || "") + "\n"), readiness,
   "spec-check": specCheck, "spec-released": specReleased, "spec-record": specRecord, manual,

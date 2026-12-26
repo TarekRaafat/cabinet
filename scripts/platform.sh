@@ -61,41 +61,29 @@ within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" |
 # its word alone could point Cabinet at any folder that holds the workspace. lib.sh and bin/cabinet read an
 # inside that fails this as new.
 inside_ok() { [[ "${1##*/}" == [Cc][Aa][Bb][Ii][Nn][Ee][Tt] && -e "${1%/*}/.git" ]]; }
-# under <path> <folder>: as within, by the folders on the disk, so another letter case of a name is the same folder
+# under_disk <path> <folder>: as within, by the folders on the disk, so another letter case of a name is the same folder
 # where the disk says so (macOS). For what is refused when it is inside; within stays for what is let in.
-under() { local p; p="$(abspath "$1")"; while [[ -n "$p" ]]; do [[ ! "$p" -ef "$2" ]] || return 0; p="${p%/*}"; done; return 1; }
+under_disk() { local p; p="$(abspath "$1")"; while [[ -n "$p" ]]; do [[ ! "$p" -ef "$2" ]] || return 0; p="${p%/*}"; done; return 1; }
 # path_ok <folder>: may it be on a schedule's PATH? Absolute, and in no node_modules, neither as written nor as
 # resolved: a committed node_modules can be a link, and a clean name can be a link into one.
 path_ok() { local r; r="$(abspath "$1")"; [[ "$1" == /* && "$1/" != */node_modules/* && "$r/" != */node_modules/* ]]; }
-# project_copy <kit folder>: true when a commit can change the kit: a folder above it holds a .git (a folder or a
-# file), however a project pins it. Prints that folder. One exception, since nvm's and Homebrew's folders are git
-# clones: a kit npm installed globally, at <prefix>/lib/node_modules/..., whose <prefix>/bin/cabinet is its own,
-# when each .git is at the prefix or above it and git tracks nothing of it there (npm_untracked). The layout alone
-# proves nothing, since a repo can commit it.
+# project_copy <kit folder, resolved>: true when a commit can change the kit: a folder above it holds a .git (a folder
+# or a file), however a project pins it. Prints that folder. One exception, since nvm's and Homebrew's folders are git
+# clones: a kit npm installed globally, at <prefix>/lib/node_modules/..., whose <prefix>/bin/cabinet is its own, when
+# each .git is at the prefix or above it and git tracks nothing of it there (lib.js npm-free). The layout alone proves
+# nothing, since a repo can commit it.
 project_copy() {
-  local k h g=""
-  k="$(cd "$1" 2>/dev/null && /bin/pwd -P)" || k="$1"   # /bin/pwd: the names as the disk has them
-  h="${k%/*}"
+  local k="$1" h="${1%/*}" g=""
   if [[ "$k" == */lib/node_modules/* ]]; then
-    g="${k%/lib/node_modules/*}"
-    [[ "$g/bin/cabinet" -ef "$k/bin/cabinet" && ! -L "$g/bin" && ! -e "$g/bin/.git" ]] || g=""
+    g="${k%/lib/node_modules/*}"; [[ "$g/bin/cabinet" -ef "$k/bin/cabinet" ]] || g=""
   fi
   while :; do
     if [[ -e "$h/.git" ]]; then
-      [[ -n "$g" && "$g/" == "$h/"* ]] && npm_untracked "$h" "${g#"$h"}" || { printf '%s' "${h:-/}"; return 0; }
+      [[ -n "$g" && "$g/" == "$h/"* ]] && node "$LIBJS" npm-free "$h" "$g" || { printf '%s' "${h:-/}"; return 0; }
     fi
     [[ -n "$h" ]] || return 1
     h="${h%/*}"
   done
-}
-# npm_untracked <folder with the .git> </path from it to the npm prefix, or nothing>: git tracks nothing in the
-# prefix's lib/ (a package.json there could install the kit from anywhere), nor its bin/cabinet. When git fails, no.
-# Nothing the repo or the environment sets may turn the answer: --git-dir and --work-tree are given, git's own
-# variables are unset, no file system monitor is started, and names match in any letter case.
-npm_untracked() {
-  local r="${2#/}" out; r="${r:+$r/}"
-  out="$(unset GIT_LITERAL_PATHSPECS $(git rev-parse --local-env-vars) && git -c safe.directory='*' -c core.fsmonitor=false \
-    --git-dir="$1/.git" --work-tree="$1/" ls-files -- ":(top,literal,icase)${r}lib" ":(top,literal,icase)${r}bin/cabinet" 2>/dev/null)" && [[ -z "$out" ]]
 }
 # checkout_note <kit folder> <what it does> <what a commit changes>: the line for a kit that is a git checkout itself:
 # it is used, and the owner is told.
@@ -478,10 +466,11 @@ pin_dir() {
 # (the folder: pin_dir), or nothing. In a pinned project the installed kit is the pin's (pin_kit in bin/cabinet).
 update_cmd() {
   local pin run="cabinet update"; pin="$(pin_dir "$1")"
-  # A pinned project runs its own copy with npx: the cabinet command never runs a workspace's node_modules.
+  # A pinned project runs its own copy with npx: the cabinet command never runs a workspace's node_modules. The
+  # installed one moves first: scheduled runs are checked by it, and it records the kit files the update places.
   [[ -z "$pin" ]] || run="npx cabinet update"
   if [[ -n "$2" ]] && node "$LIBJS" version-newer "$2" "$3"; then
-    if [[ -n "$pin" ]]; then printf '%s\t%s\n' "$pin" "npm install @tarekraafat/cabinet@latest && $run"
+    if [[ -n "$pin" ]]; then printf '%s\t%s\n' "$pin" "npm i -g @tarekraafat/cabinet@latest && npm install @tarekraafat/cabinet@latest && $run"
     else printf '\t%s\n' "npm i -g @tarekraafat/cabinet@latest && $run"; fi
   elif node "$LIBJS" version-newer "$3" "$(ws_version "$1/.cabinet/version" 2>/dev/null)"; then printf '\t%s\n' "$run"; fi
   return 0

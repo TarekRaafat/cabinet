@@ -874,7 +874,7 @@ job_path() {
       [[ "$d" == /* ]] && d="$(dirname "$d")" && safe_dir "$d" || continue
       [[ ":$p:" == *":$d:"* ]] || p="$d:$p"
       break
-    done < <(type -aP "$t" 2>/dev/null)
+    done < <(hash -r; type -aP "$t" 2>/dev/null)   # hash -r: bash 3.2 lists only the one it has run
   done
   printf '%s' "$p"
 }
@@ -883,7 +883,7 @@ job_path() {
 # kit_outside <folder> [<projects folder>]: true when it is not in the workspace nor in its projects folder.
 kit_outside() {
   local r="${2-$(projects_root)}"
-  ! under "$1" "$WS" && { [[ -z "$r" ]] || ! under "$1" "$r"; }
+  ! under_disk "$1" "$WS" && { [[ -z "$r" ]] || ! under_disk "$1" "$r"; }
 }
 # kit_why <kit's folder, resolved>: why a schedule cannot use this kit, or 1 when it can.
 kit_why() {
@@ -911,7 +911,7 @@ installed_kit() {
     if why="$(kit_why "$k")"; then KIT_SKIPPED+="  not used: the cabinet in $k is $why"$'\n'; continue; fi
     [[ -z "${1:-}" || "$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$k/package.json" 2>/dev/null)" == "$1" ]] || continue
     KIT_FOUND="$k"; return 0
-  done < <([[ -z "${CABINET_KIT:-}" ]] || printf '%s\n' "$CABINET_KIT/bin/cabinet"; type -aP cabinet 2>/dev/null || true
+  done < <([[ -z "${CABINET_KIT:-}" ]] || printf '%s\n' "$CABINET_KIT/bin/cabinet"; hash -r; type -aP cabinet 2>/dev/null || true
     for f in "$SCHED_DIR/$LABEL".*"$SCHED_EXT"; do [[ -f "$f" ]] && mine "$f" && k="$(sched_kit "$f")" && [[ -n "$k" ]] && printf '%s\n' "$k/bin/cabinet"; done)
   return 1
 }

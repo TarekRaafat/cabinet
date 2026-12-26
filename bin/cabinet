@@ -969,7 +969,7 @@ setup() {
   ((installed)) || ((pinned == 0)) || echo "  - In $pinat: npm install (downloads the pinned kit and locks its version)."
   ((setup)) || echo "  - Set up this machine: cabinet bootstrap --dry-run, then cabinet bootstrap."
   echo "  - cabinet next shows what is left, at any time, from anywhere in $ws."
-  if ((pinned)); then echo "Updates: npm update, then npx cabinet update (in $pinat)."
+  if ((pinned)); then echo "Updates (in $pinat): npm i -g @tarekraafat/cabinet@latest, then npm install @tarekraafat/cabinet@latest, then npx cabinet update."
   else echo "Updates: npm i -g @tarekraafat/cabinet@latest, then cabinet update."; fi
   [[ -z "$KIT_TODO" ]] || echo "$KIT_TODO"
 }
@@ -2095,7 +2095,7 @@ digest_schedule() {
   # Scheduled jobs get a bare PATH: keep where git and node are now, in a folder no project's npm fills (path_ok).
   local path="/usr/bin:/bin:/usr/sbin:/sbin" t d text
   for t in git node; do
-    while IFS= read -r d; do d="${d%/*}"; path_ok "$d" && break; d=""; done < <(type -aP "$t" 2>/dev/null)
+    while IFS= read -r d; do d="${d%/*}"; path_ok "$d" && break; d=""; done < <(hash -r; type -aP "$t" 2>/dev/null)
     [[ -n "$d" || "$t" != node ]] || die "nothing scheduled: the only node on PATH is in a node_modules folder or a relative one, which a project can fill: install Node.js, then run cabinet digest --schedule again"
     [[ -z "$d" || ":$path:" == *":$d:"* ]] || path="$d:$path"
   done
@@ -2181,7 +2181,7 @@ cmd_list() {
       for (i = 1; i < n[row]; i++) l = l cell(row, i, c[row, i]) sprintf("%" (w[i] - length(c[row, i]) + 2) "s", "")
       l = l cell(row, n[row], c[row, n[row]])
       print (row == 1 && z != "" ? "  " d substr(l, 3) z : l) } }' < <(term_text < "$tmp/table")
-  ((newer)) && echo "* not the installed kit ($VERSION): cabinet update in that workspace (after npm update there)."
+  ((newer)) && echo "* not the installed kit ($VERSION): cabinet update in that workspace (where package.json pins the kit: npm install @tarekraafat/cabinet@$VERSION there, then npx cabinet update)."
   for slug in $gone; do
     echo "Folder gone for $slug: if it moved, run cabinet update, then cabinet bootstrap in its new place; if it is deleted, free the slug with: rm -r $LOGROOT_SHOWN/$slug"
   done
