@@ -2181,7 +2181,7 @@ cmd_list() {
       for (i = 1; i < n[row]; i++) l = l cell(row, i, c[row, i]) sprintf("%" (w[i] - length(c[row, i]) + 2) "s", "")
       l = l cell(row, n[row], c[row, n[row]])
       print (row == 1 && z != "" ? "  " d substr(l, 3) z : l) } }' < <(term_text < "$tmp/table")
-  ((newer)) && echo "* not the installed kit ($VERSION): cabinet update in that workspace (where package.json pins the kit: npm install @tarekraafat/cabinet@$VERSION there, then npx cabinet update)."
+  ((newer)) && echo "* not the installed kit ($VERSION): for an older one, run cabinet outdated in that workspace, which says what to run; for a newer one, first npm i -g @tarekraafat/cabinet@latest."
   for slug in $gone; do
     echo "Folder gone for $slug: if it moved, run cabinet update, then cabinet bootstrap in its new place; if it is deleted, free the slug with: rm -r $LOGROOT_SHOWN/$slug"
   done

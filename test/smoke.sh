@@ -1457,17 +1457,19 @@ export HOME="$T/list-home" GIT_CONFIG_GLOBAL="$T/list-home/.gitconfig"
 mkdir -p "$HOME"; printf '[user]\n\tname = Test\n\temail = test@example.com\n' > "$GIT_CONFIG_GLOBAL"
 mkdir -p "$HOME/$LOGS/demo-co"; cp "$oh/$LOGS/demo-co/workspace" "$HOME/$LOGS/demo-co/workspace"
 "$F" new "$T/listed-old" --yes >/dev/null; echo 0.0.1 > "$T/listed-old/.cabinet/version"
+"$F" new "$T/listed-new" --yes >/dev/null; echo 99.0.0 > "$T/listed-new/.cabinet/version"
 "$F" new "$T/listed-gone" --yes >/dev/null; rm -rf "$T/listed-gone"
 "$W/bin/doctor.sh" >/dev/null 2>&1 || true   # list shows the record of its last run on this machine (this HOME)
 mkdir -p "$T/away"; out="$(cd "$T/away" && "$F" list)"
 echo "$out" | grep -Eq '^  demo-co +Demo Co +[0-9.]+ ' || { echo "$out"; fail "list: the workspace row"; }
-local v; v="$(j -r '$.version' "$KIT/package.json")"; echo "$out" | grep -Eq '^  listed-old +listed-old +0\.0\.1\* ' && echo "$out" | grep -qxF "* not the installed kit ($v): cabinet update in that workspace (where package.json pins the kit: npm install @tarekraafat/cabinet@$v there, then npx cabinet update)." || { echo "$out"; fail "list: an older kit"; }
+local v; v="$(j -r '$.version' "$KIT/package.json")"; echo "$out" | grep -Eq '^  listed-old +listed-old +0\.0\.1\* ' && echo "$out" | grep -qxF "* not the installed kit ($v): for an older one, run cabinet outdated in that workspace, which says what to run; for a newer one, first npm i -g @tarekraafat/cabinet@latest." || { echo "$out"; fail "list: an older kit"; }
+echo "$out" | grep -Eq '^  listed-new +listed-new +99\.0\.0\* ' || { echo "$out"; fail "list: a newer kit"; }
 echo "$out" | grep -Eq '^  listed-gone +- .*folder gone' && echo "$out" | grep -q "Folder gone for listed-gone: .*rm -r ~/$LOGS/listed-gone" || { echo "$out"; fail "list: a deleted workspace"; }
 j="$(cd "$T/away" && "$F" list --json)"
 j -e '((w) => w.project == "Demo Co" && w.exists === true && typeof w.doctor_problems == "number" && typeof w.waiting_on_owner == "number")($.find((w) => w.slug == "demo-co"))' <<<"$j" >/dev/null || fail "list --json: a workspace"
 j -e '((g, o) => g.exists === false && g.doctor_problems == null && !!o.update_available)($.find((w) => w.slug == "listed-gone"), $.find((w) => w.slug == "listed-old"))' <<<"$j" >/dev/null || fail "list --json: gone and older"
 (cd "$T/away" && "$F" next) | grep -q 'cabinet list shows them' || fail "next outside a workspace does not point at list"
-rm -rf "$HOME/$LOGS/listed-gone"; wsrm "$T/listed-old"
+rm -rf "$HOME/$LOGS/listed-gone"; wsrm "$T/listed-old"; wsrm "$T/listed-new"
 "$F" list --json | j -e '!$.some((w) => w.slug == "listed-old" || w.slug == "listed-gone")' >/dev/null || fail "a removed workspace is still listed"
 export HOME="$oh" GIT_CONFIG_GLOBAL="$og"
   return 0   # a last "check && fail" line must not end the run
@@ -11886,6 +11888,10 @@ use() { pc X=1 "$2" >/dev/null && fail "$1: refused"; return 0; }
 # The outer of two repos tracks it; a damaged index; the repo's own file system monitor, which must not run.
 fk; repo "$A"; npmg "$A/nvm/v1" "$OK_"; keep "$A" .; repo "$A/nvm"; echo x > "$A/nvm/nvm.sh"; keep "$A/nvm" nvm.sh; refuse "the outer repo tracks it" "$A/nvm/v1/$NM"
 fk; repo "$A"; echo x > "$A/f"; keep "$A" f; npmg "$A" "$OK_"; use "nothing of it tracked" "$A/$NM"
+# A tracked path that cannot be read is a no (root reads it anyway). The folder is opened again before the check, so a failure leaves nothing that cannot be deleted.
+fk; repo "$A"; mkdir "$A/locked"; echo x > "$A/locked/f"; keep "$A" locked/f; npmg "$A" "$OK_"
+chmod 000 "$A/locked"; x="$(pc X=1 "$A/$NM")" || x=""; chmod 755 "$A/locked"; [[ "$(id -u)" == 0 || "$x" == "$A" ]] || fail "a tracked path that cannot be read: used"
+fk; repo "$A"; echo x > "$A/f"; keep "$A" f; npmg "$A" "$OK_"
 printf '#!/bin/sh\ntouch "%s"\n' "$R/monitor" > "$R/mon"; chmod +x "$R/mon"; git -C "$A" config core.fsmonitor "$R/mon"
 git -C "$A" status >/dev/null 2>&1; [[ -e "$R/monitor" ]] || fail "the file system monitor of the fixture does not run"
 rm "$R/monitor"; use "a file system monitor set" "$A/$NM"; [[ ! -e "$R/monitor" ]] || fail "the repo's file system monitor was run"
