@@ -9,13 +9,13 @@ var CAPTURED = {
    "roles: chief-of-staff product-manager architect qa security design-lead finance",
    "== Committed the new workspace as Maya",
    "",
-   "Created Acme at /Users/maya/acme (slug acme, cabinet 0.8.6).",
+   "Created Acme at /Users/maya/acme (slug acme, cabinet 0.8.7).",
    "Next:",
    "  - Fill the TBDs in AGENTS.md: what Acme is, its product rules, how to test, the repo rows.",
    "  - In /Users/maya/acme: npm install (downloads the pinned kit and locks its version).",
    "  - Set up this machine: cabinet bootstrap --dry-run, then cabinet bootstrap.",
    "  - cabinet next shows what is left, at any time, from anywhere in /Users/maya/acme.",
-   "Updates: npm update, then npx cabinet update (in /Users/maya/acme)."
+   "Updates (in /Users/maya/acme): npm i -g @tarekraafat/cabinet@latest, then npm install @tarekraafat/cabinet@latest, then npx cabinet update."
   ]
  },
  "03-roles": {
@@ -70,6 +70,7 @@ var CAPTURED = {
    "  placed /Users/maya/.config/git/hooks/sendemail-validate",
    "  placed the push gate at /Users/maya/.config/git/hooks/pre-push",
    "  placed the push gate's helper at /Users/maya/.config/git/hooks/cabinet-push-gate.js",
+   "  placed the MCP gate at /Users/maya/.config/git/hooks/cabinet-mcp-gate.js",
    "  placed the credit hook at /Users/maya/.config/git/hooks/prepare-commit-msg",
    "  placed the pre-rebase hook at /Users/maya/.config/git/hooks/pre-rebase",
    "  The strongest guardrail is a key that asks you on every push: see \"A hard boundary\" in the kit's docs/guardrails.md.",
@@ -77,12 +78,12 @@ var CAPTURED = {
    "  placed /Users/maya/acme/.git/hooks/pre-commit",
    "== Claude Code",
    "  added 103 permission rule(s) to /Users/maya/.claude/settings.json",
+   "  added the kit's MCP gate hook to /Users/maya/.claude/settings.json",
    "== Codex",
    "  placed /Users/maya/.codex/rules/default.rules",
    "  created /Users/maya/.codex/config.toml with approval_policy = \"on-request\" (Codex asks before commands outside its sandbox)",
    "== Antigravity CLI (agy)",
    "  added 73 permission rule(s) to /Users/maya/.gemini/antigravity-cli/settings.json",
-   "  placed the MCP gate at /Users/maya/.config/git/hooks/cabinet-mcp-gate.js",
    "  added the kit's MCP gate hook to /Users/maya/.gemini/config/hooks.json",
    "== Gemini CLI",
    "  placed /Users/maya/.gemini/policies/owner-control.toml",
@@ -120,7 +121,7 @@ var CAPTURED = {
    "<span class=\"b\">Product repos</span>",
    "  <span class=\"green\">ok   </span> product repos checked",
    "<span class=\"b\">Kit and roles</span>",
-   "  <span class=\"green\">ok   </span> cabinet 0.8.6",
+   "  <span class=\"green\">ok   </span> cabinet 0.8.7",
    "  <span class=\"green\">ok   </span> kit files unedited",
    "  <span class=\"green\">ok   </span> CLAUDE.md links to AGENTS.md",
    "  <span class=\"green\">ok   </span> HANDOFFS.md present",
@@ -140,7 +141,7 @@ var CAPTURED = {
    "  <span class=\"green\">ok   </span> Qwen Code denies push and publish",
    "  <span class=\"green\">ok   </span> Cursor CLI config holds the deny rules (rule shapes probed live on Cursor CLI 2026.10.16)",
    "  <span class=\"blue\">note </span> the Cursor editor keeps its agent's command rules in its own settings, which the kit does not set: only the git push gate applies there",
-   "  <span class=\"green\">ok   </span> Grok loads the Claude Code rules",
+   "  <span class=\"green\">ok   </span> Grok loads the Claude Code rules, and applies their MCP denies and the MCP gate (probed on Grok 1.0.92)",
    "  <span class=\"blue\">note </span> v2.2.0 of opencode cannot be checked from here: confirm its permission settings by hand (the kit's rules are in ~/.config/opencode/opencode.json)",
    "  <span class=\"blue\">note </span> account connectors are in no file the doctor can read: one added in a tool's app or account is not listed here, so check each tool's own list (docs/guardrails.md, \"Outside the shell\")",
    "  <span class=\"green\">ok   </span> scheduled jobs run with claude (/opt/homebrew/bin/claude)",
@@ -195,7 +196,7 @@ var CAPTURED = {
    "",
    "      ⬤",
    "  ⬤       ⬤",
-   "               cabinet 0.8.6",
+   "               cabinet 0.8.7",
    "⬤              One person, a whole team.",
    "               Build anything with AI agents, and stay in charge.",
    "  ⬤       ⬤",
@@ -205,13 +206,13 @@ var CAPTURED = {
  "08-handoff": {
   "cmd": "cabinet handoff add --from design-lead --to qa --changed Checkout screens: cart, address, payment --needed Verify against the spec's acceptance criteria Checkout screens ready",
   "lines": [
-   "H-20261124-01 filed for qa and committed"
+   "H-20261226-01 filed for qa and committed"
   ]
  },
  "09-handoffs": {
   "cmd": "cabinet handoff list",
   "lines": [
-   "<span class=\"d\">  0d</span>  open          <span class=\"d\">H-20261124-01 </span>  qa                        Checkout screens ready"
+   "<span class=\"d\">  0d</span>  open          <span class=\"d\">H-20261226-01 </span>  qa                        Checkout screens ready"
   ]
  },
  "10-init": {
@@ -224,13 +225,13 @@ var CAPTURED = {
    "roles: chief-of-staff product-manager architect qa security design-lead finance code-reviewer",
    "== Committed the new workspace as Maya",
    "",
-   "Created acme-app at /Users/maya/acme-app/cabinet (slug acme-app, cabinet 0.8.6).",
+   "Created acme-app at /Users/maya/acme-app/cabinet (slug acme-app, cabinet 0.8.7).",
    "Next:",
    "  - Fill the TBDs in cabinet/AGENTS.md: what acme-app is, its product rules, how to test, the repo rows.",
    "  - In /Users/maya/acme-app/cabinet: npm install (downloads the pinned kit and locks its version).",
    "  - Set up this machine: cabinet bootstrap --dry-run, then cabinet bootstrap.",
    "  - cabinet next shows what is left, at any time, from anywhere in /Users/maya/acme-app/cabinet.",
-   "Updates: npm update, then npx cabinet update (in /Users/maya/acme-app/cabinet)."
+   "Updates (in /Users/maya/acme-app/cabinet): npm i -g @tarekraafat/cabinet@latest, then npm install @tarekraafat/cabinet@latest, then npx cabinet update."
   ]
  }
 };
