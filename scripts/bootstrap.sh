@@ -294,11 +294,17 @@ if cmp -s "$G/pre-push" "$hooks/pre-push" && ! cmp -s "$G/cabinet-push-gate.js" 
   else cp "$G/cabinet-push-gate.js" "$hooks/cabinet-push-gate.js.cabinet-new" && mv -f "$hooks/cabinet-push-gate.js.cabinet-new" "$hooks/cabinet-push-gate.js" && echo "  placed the push gate's helper at $hooks/cabinet-push-gate.js"; fi
 fi
 # The MCP gate, beside it (inside the folder the file denies cover), before any hook that runs it is written: Claude
-# Code's, which Grok reads too, and Antigravity's.
+# Code's, which Grok reads too, and Antigravity's. A folder at its path, or at the copy's, may be the owner's: cp and
+# mv would put the file inside it or move it, so nothing is written, and the message names it.
 if ! cmp -s "$G/cabinet-mcp-gate.js" "$MCP_GATE"; then
   if ((DRY)); then echo "  would place the MCP gate at $MCP_GATE"
-  else mkdir -p "$hooks" && cp "$G/cabinet-mcp-gate.js" "$MCP_GATE.cabinet-new" && mv -f "$MCP_GATE.cabinet-new" "$MCP_GATE" && echo "  placed the MCP gate at $MCP_GATE" ||
-    { echo "  could not place the MCP gate at $MCP_GATE, so Claude Code, Grok and Antigravity refuse every MCP call: run cabinet bootstrap again"; failures=1; }; fi
+  else
+    gate_dir=""
+    for d in "$MCP_GATE.cabinet-new" "$MCP_GATE"; do if [[ -d "$d" ]]; then gate_dir="a folder is at $d: move it, then "; fi; done
+    [[ -z "$gate_dir" ]] && mkdir -p "$hooks" && cp "$G/cabinet-mcp-gate.js" "$MCP_GATE.cabinet-new" && mv -f "$MCP_GATE.cabinet-new" "$MCP_GATE" &&
+      cmp -s "$G/cabinet-mcp-gate.js" "$MCP_GATE" && echo "  placed the MCP gate at $MCP_GATE" ||
+      { echo "  could not place the MCP gate at $MCP_GATE, so Claude Code, Grok and Antigravity refuse every MCP call: ${gate_dir}run cabinet bootstrap again"; failures=1; }
+  fi
 fi
 # The credit hook as released: v3 in 0.2.0 and 0.2.1, v4 in 0.3.0; v5 and v6 only on main before 0.3.1, never in
 # a package, listed since machines that build the kit run them; v7 in 0.3.1 to 0.4.0; v8 in 0.4.1 to 0.8.2. Add the current one's here when it changes.

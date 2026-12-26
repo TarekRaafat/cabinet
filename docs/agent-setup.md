@@ -136,7 +136,7 @@ cabinet -C ~/dev/taskly bootstrap --dry-run
 What to tell the person it does ([guardrails](guardrails.md)):
 
 - **A push gate in each Cabinet workspace on this machine and the repos it lists:** a global git pre-push hook (through `core.hooksPath`) that asks for `yes` at their terminal before a `git push` in each workspace, the repos it lists, and the project around it. Agents have no terminal, so their pushes there are refused. Other repositories are not asked, and a repository's own hooks still run.
-- **Deny rules in each agent tool it finds** (for example `~/.claude/settings.json`, `~/.codex/rules/default.rules`): push, merge, release and publish commands are blocked. Rules are only added, and a backup copy of each file is made first.
+- **Deny rules in each agent tool it finds** (for example `~/.claude/settings.json`, `~/.codex/rules/default.rules`): push, merge, release and publish commands are blocked. Rules are only added, and a backup copy of each file is made first. The MCP gate, a hook in Claude Code (Grok reads the same file) and Antigravity, refuses an MCP call when the server's or the tool's name holds a word such as `merge`, `push`, `delete`, `release` or `send`, and every MCP call when `node` is missing.
 - **Schedules:** the daily brief (and backups when they are on), through launchd on macOS or systemd or cron on Linux.
 - **A secrets check** before each commit in the workspace.
 - **No MCP servers in the kit's own runs**, unless they list some in `CABINET_RUN_MCP_SERVERS` in `cabinet.env` and approve that list at bootstrap's question. A connector that can write (GitHub, deploys) is reached through no shell command, so no deny rule sees it ([outside the shell](guardrails.md#outside-the-shell)).

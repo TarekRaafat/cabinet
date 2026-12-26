@@ -10687,6 +10687,16 @@ out="$(cd "$W" && HOME="$H4" PATH="$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh 2
 [[ ! -e "$H4/.gemini" ]] && cmp -s "$GATE" "$H4/.config/git/hooks/cabinet-mcp-gate.js" || fail "N3: no gate in a home without Antigravity: $out"
 j -e '$.hooks.PreToolUse.length == 1 && $.hooks.PreToolUse[0].matcher == "mcp__.*" && $.permissions.deny.includes("mcp__github__push_files")' "$H4/.claude/settings.json" >/dev/null \
   && [[ "$(ls "$H4/.claude")" == settings.json ]] || fail "N3: Claude Code's new file, or a backup of it: $(ls "$H4/.claude"; cat "$H4/.claude/settings.json")"
+# qa F1: a folder at the gate's path, or at its copy's, is left as it is and named, never said to be placed; exit 1.
+# Moved away, the next bootstrap places the gate.
+for i in "" .cabinet-new; do
+  d="$T/p2-h6$i"; f="$d/.config/git/hooks/cabinet-mcp-gate.js"; mkdir -p "$f$i"; echo mine > "$f$i/keep"
+  st=0; out="$(cd "$W" && HOME="$d" PATH="$PB:$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh 2>&1)" || st=$?
+  ((st == 1)) && [[ "$out" != *"placed the MCP gate"* && "$out" == *"could not place the MCP gate at $f, so Claude Code, Grok and Antigravity refuse every MCP call: a folder is at $f$i: move it, then run cabinet bootstrap again"* ]] \
+    && [[ "$(ls -A "$f$i")" == keep && ( -z "$i" || ! -e "$f" ) ]] || fail "F1: a folder at the gate's path$i: exit $st, $(ls -AR "$f"* 2>&1), $out"
+  mv "$f$i" "$d/moved"; st=0; out="$(cd "$W" && HOME="$d" PATH="$PB:$T/shim:$PT:/usr/bin:/bin" bin/bootstrap.sh 2>&1)" || st=$?
+  ((st == 0)) && [[ "$out" == *"placed the MCP gate at $f"* ]] && cmp -s "$GATE" "$f" || fail "F1: once the folder is moved: exit $st, $out"
+done
 # Rule 10: hooks in a shape the kit does not expect. The rules go in, the hook is named, the owner's hooks stay, exit 1.
 for i in '[]' '{"PreToolUse":{}}'; do
   rm -f "$H5/.claude/"*; printf '{"hooks": %s}\n' "$i" > "$H5/.claude/settings.json"; cp "$H5/.claude/settings.json" "$T/p2-odd"
