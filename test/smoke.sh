@@ -3215,8 +3215,10 @@ KU="$T/credit-kit"; cp -R "$KIT" "$KU"; rm -rf "$KU/.git"; KN="$KN" j '({...$, v
 rcheck "update in a run" env CABINET_AGENT=chief-of-staff CABINET_CREDIT=on "$KU/bin/cabinet" -C "$RW" update >/dev/null
 [[ "$(git -C "$RW" log -1 --format=%s)" == "cabinet: update to $KN" ]] || fail "update in a run made no commit"; credited chief-of-staff "an update commit"
 # So the suite a critical area's check starts in a run is not a run's: its header drops all four before its first section.
-[[ "$(CABINET_AGENT=x CABINET_CREDIT=on CABINET_CREDIT_ADDRESS=x CABINET_AMEND_AS=x bash -c "$(grep -x 'unset CABINET_.*' "$KIT/test/smoke.sh"); env" | grep -c '^CABINET_\(AGENT\|CREDIT\|CREDIT_ADDRESS\|AMEND_AS\)=')" == 0 ]] \
-  && (( $(grep -nx 'unset CABINET_.*' "$KIT/test/smoke.sh" | cut -d: -f1) < $(grep -n '^section "' "$KIT/test/smoke.sh" | head -1 | cut -d: -f1) )) || fail "the suite inherits a run's credit variables"
+# Only the lines above the first section count: a later unset, for one section's own variables, is no header.
+# env is on a line of its own, so that with no header it still runs and shows all four.
+[[ "$(CABINET_AGENT=x CABINET_CREDIT=on CABINET_CREDIT_ADDRESS=x CABINET_AMEND_AS=x bash -c "$(awk '/^section "/ { exit } /^unset CABINET_/' "$KIT/test/smoke.sh")"$'\nenv' | grep -c '^CABINET_\(AGENT\|CREDIT\|CREDIT_ADDRESS\|AMEND_AS\)=')" == 0 ]] \
+  || fail "the suite inherits a run's credit variables"
 
 # The owner's own commits (criteria 16 to 19).
 echo z >> "$CR/f"; git -C "$CR" commit -qam "the owner's"
