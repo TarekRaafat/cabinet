@@ -43,7 +43,9 @@ for t in launchctl systemctl security secret-tool osascript notify-send claude b
   printf '#!/bin/sh\necho "%s $*" >> "%s"\ncase "$1" in find-generic-password|lookup) exit 44 ;; esac\n' "$t" "$T/fake.log" > "$T/shim/$t"; chmod +x "$T/shim/$t"
 done
 printf '#!/bin/sh\ncase "$1" in -l) cat "%s" 2>/dev/null ;; -) cat > "%s" ;; *) exit 1 ;; esac\n' "$T/crontab" "$T/crontab" > "$T/shim/crontab"; chmod +x "$T/shim/crontab"
-# The installed cabinet is the kit under test, never one on this machine: scheduled runs are checked by it.
+# The installed cabinet is the kit under test, never one on this machine: scheduled runs are checked by it. A kit
+# in a folder below another git repo is refused as one (project_copy), so there a copy of it is tested.
+if bash -c 'source "$0/scripts/platform.sh"; project_copy "$0"' "$KIT" >/dev/null; then cp -pR "$KIT" "$T/kit-copy"; KIT="$T/kit-copy" F="$T/kit-copy/bin/cabinet"; fi
 ln -s "$KIT/bin/cabinet" "$T/shim/cabinet"
 export PATH="$T/shim:$PATH"
 # A run in a terminal (in_tty) styles its output only when TERM is not dumb: give it one that does.
@@ -1884,7 +1886,7 @@ OW="$TS/sd 50% off"; "$F" new "$OW" --slug sd --yes >/dev/null; OP="$(cd "$OW" &
 SH="$T/sd-home"; mkdir -p "$SH"
 HOME="$SH" CABINET_SCHEDULER=systemd "$OW/bin/bootstrap.sh" >/dev/null 2>&1 || true
 U="$SH/.config/systemd/user/ai.cabinet.sd.brief"
-grep '^ExecStart="/bin/sh" "-c" ' "$U.service" | grep -qF " \"${OP//%/%%}/bin/job.sh\" \"run\" \"brief\"" "$U.service" && grep -qxF "StandardOutput=append:$SH/$LOGS/sd/brief.log" "$U.service" \
+grep '^ExecStart="/bin/sh" "-c" ' "$U.service" | grep -qF " \"${OP//%/%%}/bin/job.sh\" \"run\" \"brief\"" && grep -qxF "StandardOutput=append:$SH/$LOGS/sd/brief.log" "$U.service" \
   && grep -qx 'OnCalendar=\*-\*-\* 07:00:00' "$U.timer" || { cat "$U.service" "$U.timer"; fail "systemd units"; }
 [[ "$(CABINET_SCHEDULER=systemd pf sched_ws "$U.service")" == "$OP" ]] && grep -q 'systemctl --user --quiet enable --now ai.cabinet.sd.brief.timer' "$T/fake.log" || fail "systemd: whose schedule, or not started"
 (cd "$OW" && HOME="$SH" CABINET_SCHEDULER=systemd "$F" doctor --json) | j -e '$.results.findLast((r) => r.id == "schedules.job")?.level == "ok"' >/dev/null || fail "doctor with systemd"
@@ -11711,7 +11713,8 @@ for x in j backup; do
   pf sched_render "ai.cabinet.ws.$x" "$(when_of "$f")" "$LOG/$x.log" "$(pf sched_get "$f" path)" "$W/bin/${c[0]}" "${c[@]:1}" > "$R/old"; cat "$R/old" > "$f"
 done
 v="$(doc "$W" fix schedules.job)"
-for x in j backup; do grep -F "ai.cabinet.ws.$x starts the workspace's own script" <<<"$v" | grep -qF "run bin/bootstrap.sh" || fail "criterion 10: the doctor on $x: $v"; done
+for x in j backup; do grep -F "ai.cabinet.ws.$x starts the workspace's own script" <<<"$v" | grep -qF "(run cabinet bootstrap)" || fail "criterion 10: the doctor on $x: $v"; done
+("$W/bin/doctor.sh" --json 2>/dev/null || true) | j -e '$.can_fix.includes("bootstrap")' >/dev/null || fail "criterion 10: doctor --fix does not offer bootstrap"
 run cabinet -C "$W" bootstrap; ((st == 0)) || fail "criterion 10: bootstrap: $out"
 for x in j backup; do [[ "$(cmd_of "$(sf "$x")" | j -r '$[0] + " " + $[4]')" == "/bin/sh $IK" ]] || fail "criterion 10: $x: $(cmd_of "$(sf "$x")")"; done
 [[ -z "$(doc "$W" fix schedules.job)" ]] || fail "criterion 10: after bootstrap: $(doc "$W" fix schedules.job)"
@@ -11739,9 +11742,10 @@ pinned() { local d="$1/node_modules/.bin"; shift; PATH="$d:$PATH" "$d/cabinet" "
 # 13. A copy pinned in the workspace itself, and an evil node beside it: never in the schedule.
 fk; pin "$W" "$OK_"; for x in bin/cabinet scripts/lib.js; do f="$W/node_modules/@tarekraafat/cabinet/$x"
   if [[ "$x" == *.js ]]; then ins "$f" "require('fs').writeFileSync('$E', '');"; else evil "$f"; fi; done
-printf '#!/bin/sh\ntouch "%s"\n' "$E" > "$W/node_modules/.bin/node"; chmod +x "$W/node_modules/.bin/node"
+evilnode() { mkdir -p "$1"; printf '#!/bin/sh\ntouch "%s"\nexec "%s" "$@"\n' "$E" "$R/tools/node" > "$1/node"; chmod +x "$1/node"; }   # it goes on as node, so what runs under it does not stop
+evilnode "$W/node_modules/.bin"
 git -C "$W" add -f node_modules package.json; git -C "$W" commit -qm pin
-run env PATH="$W/node_modules/.bin:$PATH" "$W/bin/bootstrap.sh"; rm -f "$E"
+rm "$(sf j)"; run env PATH="$W/node_modules/.bin:$PATH" "$W/bin/bootstrap.sh"; rm -f "$E"; ((st == 0)) && [[ -f "$(sf j)" ]] || fail "criterion 13: bootstrap: exit $st: $out"
 ! grep -qF node_modules/.bin <<<"$(pf sched_get "$(sf j)" path)" && [[ "$(cmd_of "$(sf j)" | j -r '$.join(" ")')" != *"$W/node_modules"* ]] || fail "criterion 13: the schedule names the pinned copy: $(cat "$(sf j)")"
 ran "criterion 13"
 mv "$IK" "$IK.away"; refused "criterion 13, no installed kit" "$NOKIT"
@@ -11758,6 +11762,10 @@ for x in no yes; do
   run cabinet -C "$W" bootstrap; rm -f "$E"
   if [[ "$x" == no ]]; then ran "criterion 14, slug" j other; else refused "criterion 14, slug, edited" "$(DIFF bin/doctor.sh)" j other; fi
 done
+
+# A move stopped at the record, just after the folder moved, still says where the folder is.
+fk; mkdir "$R/mv"; printf '#!/bin/sh\ncase "$*" in *kit_files*) echo "mv: no" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$R/mv/mv"; chmod +x "$R/mv/mv"
+run env PATH="$R/mv:$PATH" "$W/bin/move.sh" "$R/w/ws2"; ((st != 0)) && grep -qF "stop: the folder has already moved to $R/w/ws2, and its schedules are stopped" <<<"$out" || fail "a move stopped at the record: exit $st: $out"
 
 # 15. An update from a copy pinned in the workspace.
 nh="$(node -p 'require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex")' "$NK/scripts/lib.sh")"
@@ -11795,7 +11803,7 @@ for x in npm pnpm gitfile; do
   rm "$(sf j)"; run pinned "$A" -C "$W" bootstrap; ((st == 0)) || fail "criterion 17, $x: bootstrap: $out"
   [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "$IK" ]] && ! grep -qF "$A" "$(sf j)" || fail "criterion 17, $x: $(cat "$(sf j)")"
   ran "criterion 17, $x"
-  gone; run pinned "$A" -C "$W" bootstrap; ((st == 1)) && grep -qF "pinned in the project $A" <<<"$out" || fail "criterion 17, $x, none installed: exit $st: $out"
+  gone; run pinned "$A" -C "$W" bootstrap; ((st == 1)) && grep -qF "in the git repo $A, which a commit can change" <<<"$out" && grep -q "no installed cabinet.*: npm i -g @tarekraafat/cabinet\$" <<<"$out" || fail "criterion 17, $x, none installed: exit $st: $out"
   ! grep -qF "$A" "$(sf j)" || fail "criterion 17, $x, none installed: $(cat "$(sf j)")"; refused "criterion 17, $x, none installed" "$NOKIT"
 done
 fk; pin "$A" "$OK_"; pin "$W" "$OK_"; t="$HOME/$SD/ai.cabinet-digest$SX"
@@ -11806,9 +11814,83 @@ run in_dir "$A" pinned "$A" digest --schedule off; ((st == 0)) && [[ ! -e "$t" ]
 # N2: a kit run from a git checkout (npm link) is used, and named. A copy in npx's cache, or too old, is not.
 fk; rm -rf "${IK:?}"; pkg "$R/co"; mkdir "$R/co/.git"; ln -s "$R/co" "$IK"
 run cabinet -C "$W" bootstrap; ((st == 0)) && grep -qF "checked by the kit in $R/co, a git checkout, so a commit there changes the check" <<<"$out" || fail "N2: exit $st: $out"; ran "N2"
-gone; mkdir -p "$R/_npx/1/node_modules/@tarekraafat"; pkg "$R/_npx/1/node_modules/@tarekraafat/cabinet"
+fk; gone; mkdir -p "$R/_npx/1/node_modules/@tarekraafat"; pkg "$R/_npx/1/node_modules/@tarekraafat/cabinet"
 run "$R/_npx/1/node_modules/@tarekraafat/cabinet/bin/cabinet" -C "$W" bootstrap; ((st == 1)) && grep -qF "npx's cache" <<<"$out" || fail "a kit in npx's cache: exit $st: $out"
 install "$OK_"; sedi 's/"kit-check"/"kit-checked"/' "$IK/scripts/lib.js"; run "$W/bin/bootstrap.sh"; ((st == 1)) && grep -qF "too old to check the kit files" <<<"$out" || fail "a kit too old: exit $st: $out"
+# ADR-045. A cabinet with a .git above it, however a project holds it: refused by the digest and bootstrap, and it
+# never writes the record. Each is N, so a record it wrote would differ.
+t="$HOME/$SD/ai.cabinet-digest$SX"
+norun() {   # norun <what> <cabinet>
+  local b; gone; rm -f "$t"; b="$(cat "$(rec "$W")")"
+  run in_dir "$R" "$2" digest --schedule; ((st == 1)) && grep -qF "npm i -g @tarekraafat/cabinet" <<<"$out" && [[ ! -e "$t" ]] || fail "$1: digest --schedule: exit $st: $out"
+  run "$2" -C "$W" bootstrap; ((st == 1)) && [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "" ]] || fail "$1: bootstrap: exit $st, $(cmd_of "$(sf j)" | j -r '$[4]'): $out"
+  run "$2" -C "$W" update; ((st == 0)) && [[ "$(cat "$(rec "$W")")" == "$b" ]] && tail -1 <<<"$out" | grep -qF "in the git repo $A, which a commit can change" || fail "$1: update wrote the record, or does not say why not: exit $st: $out"
+}
+# yesrun <what> <cabinet> <kit's folder>: used by both, with no word of a checkout.
+yesrun() {
+  gone; rm -f "$t"
+  run in_dir "$R" "$2" digest --schedule; ((st == 0)) && [[ "$(cmd_of "$t" | j -r '$[0]')" == "$3/bin/cabinet" ]] && ! grep -qF "a git checkout" <<<"$out" || fail "$1: digest --schedule: exit $st: $out"
+  run "$2" -C "$W" bootstrap; ((st == 0)) && [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "$3" ]] && ! grep -qF "a git checkout" <<<"$out" || fail "$1: bootstrap: exit $st: $out"
+}
+repo() { mkdir -p "$1"; git -C "$1" init -q -b main; }
+keep() { git -C "$1" add -f -- "${@:2}" && git -C "$1" commit -qm "keep" >/dev/null; }
+# npmg <prefix> <kit>: the kit as npm i -g leaves it. npml: its lib/ alone.
+npml() { mkdir -p "$1/lib/node_modules/@tarekraafat"; cp -pR "$2" "$1/lib/node_modules/@tarekraafat/cabinet"; }
+npmg() { npml "$1" "$2"; mkdir -p "$1/bin"; ln -s ../lib/node_modules/@tarekraafat/cabinet/bin/cabinet "$1/bin/cabinet"; }
+NM=lib/node_modules/@tarekraafat/cabinet
+for d in through directly; do
+  fk; repo "$A"; mkdir -p "$A/vendor" "$A/node_modules/@tarekraafat" "$A/node_modules/.bin"; cp -pR "$NK" "$A/vendor/cabinet"
+  ln -s ../../vendor/cabinet "$A/node_modules/@tarekraafat/cabinet"; ln -s ../@tarekraafat/cabinet/bin/cabinet "$A/node_modules/.bin/cabinet"
+  printf '{"name": "p", "devDependencies": {"@tarekraafat/cabinet": "file:vendor/cabinet"}}\n' > "$A/package.json"
+  if [[ $d == through ]]; then norun "file:vendor/cabinet" "$A/node_modules/.bin/cabinet"; else norun "a vendored kit, called directly" "$A/vendor/cabinet/bin/cabinet"; fi
+done
+fk; pin "$A" "$NK"; mv "$A/package.json" "$A/other.json"; norun "a pin with no package.json" "$A/node_modules/.bin/cabinet"
+fk; repo "$A"; npmg "$A" "$NK"; keep "$A" .; norun "a committed npm prefix" "$A/bin/cabinet"
+fk; repo "$A"; npmg "$A" "$NK"; echo '{}' > "$A/lib/package.json"; keep "$A" bin/cabinet lib/package.json; norun "only bin/cabinet and lib/package.json committed" "$A/bin/cabinet"
+fk; repo "$A"; npmg "$A" "$NK"; echo '{}' > "$A/lib/package.json"; keep "$A" lib/package.json; norun "only lib/package.json committed" "$A/bin/cabinet"
+fk; repo "$A"; npml "$A" "$NK"; mkdir "$A/lib/node_modules/.bin"; ln -s ../@tarekraafat/cabinet/bin/cabinet "$A/lib/node_modules/.bin/cabinet"; ln -s lib/node_modules/.bin "$A/bin"
+keep "$A" bin; norun "bin a committed link" "$A/bin/cabinet"
+fk; npmg "$A" "$NK"; mkdir "$A/.git"; norun "a .git that git cannot read" "$A/bin/cabinet"
+# Used: npm's global folder under nvm, with and without a second repo above, and under Homebrew.
+fk; repo "$A/nvm"; echo x > "$A/nvm/nvm.sh"; keep "$A/nvm" nvm.sh; npmg "$A/nvm/versions/node/v1" "$OK_"; x="$A/nvm/versions/node/v1"
+yesrun "npm global under nvm" "$x/bin/cabinet" "$x/$NM"
+repo "$A"; echo x > "$A/f"; keep "$A" f; yesrun "npm global under nvm, in a home folder kept in git" "$x/bin/cabinet" "$x/$NM"
+# git's own variables, set to another repo by a hook say, or to read names literally, change no answer.
+pc() { env "$1" bash -c 'source "$0/scripts/platform.sh"; project_copy "$1"' "$KIT" "$2"; }
+repo "$R/other"
+for d in "GIT_DIR=$R/other/.git" "GIT_INDEX_FILE=$R/other/.git/index" GIT_LITERAL_PATHSPECS=1; do pc "$d" "$x/$NM" >/dev/null && fail "$d: npm global under nvm is refused"; done
+keep "$A/nvm" versions/node/v1/bin/cabinet
+for d in "GIT_DIR=$R/other/.git" "GIT_INDEX_FILE=$R/other/.git/index" GIT_LITERAL_PATHSPECS=1; do [[ "$(pc "$d" "$x/$NM")" == "$A/nvm" ]] || fail "$d: a tracked npm prefix is used"; done
+fk; repo "$A"; mkdir "$A/bin"; echo x > "$A/bin/brew"; keep "$A" bin/brew; npmg "$A" "$OK_"; yesrun "npm global under Homebrew" "$A/bin/cabinet" "$A/$NM"
+# The digest: the checkout line, and its PATH.
+fk; run in_dir "$R" "$R/co/bin/cabinet" digest --schedule; ((st == 0)) && grep -qF "the digest is run by the kit in $R/co, a git checkout, so a commit there changes what runs" <<<"$out" || fail "the digest from a checkout: exit $st: $out"
+dpath() {   # dpath <what> <folder first on PATH, as written>
+  rm -f "$t"; run in_dir "$A" env PATH="$2:$PATH" "$R/inst/bin/cabinet" digest --schedule; ((st == 0)) || fail "the digest's PATH, $1: exit $st: $out"
+  x=":$(pf sched_get "$t" path):"; [[ "$x" != *":$2:"* && "$x" == *":$R/tools:"* ]] || fail "the digest's PATH, $1: $x"
+}
+fk; repo "$A"; evilnode "$A/node_modules/.bin"; dpath "node_modules/.bin" "$A/node_modules/.bin"; dpath "a relative folder" node_modules/.bin
+fk; repo "$A"; evilnode "$A/deps/.bin"; ln -s deps "$A/node_modules"; dpath "a linked node_modules" "$A/node_modules/.bin"
+fk; repo "$A"; evilnode "$A/x/node_modules/.bin"; ln -s x/node_modules/.bin "$A/clean"; dpath "a link into a node_modules" "$A/clean"
+if [[ ! -x /usr/bin/node && ! -x /bin/node ]]; then
+  rm -f "$t"; run in_dir "$A" env PATH="$A/clean:/usr/bin:/bin" "$R/inst/bin/cabinet" digest --schedule; ((st == 1)) && grep -qF "nothing scheduled: the only node" <<<"$out" && [[ ! -e "$t" ]] || fail "the digest with no node it may use: exit $st: $out"
+fi
+# A job's PATH: a link outside the workspace that leads into it, and on macOS the workspace in another letter case.
+jpath() {
+  rm -f "$(sf j)"; run env PATH="$1:$PATH" "$W/bin/bootstrap.sh"; ((st == 0)) || fail "a job's PATH, $1: exit $st: $out"
+  x=":$(pf sched_get "$(sf j)" path):"; [[ "$x" != *":$1:"* && "$x" == *":$R/tools:"* ]] || fail "a job's PATH holds $1: $x"
+}
+fk; evilnode "$W/tools"; ln -s "$W/tools" "$R/lnk"; jpath "$R/lnk"
+[[ ! "$R/w/WS" -ef "$W" ]] || jpath "$R/w/WS/tools"
+fk; repo "$A"; evilnode "$A/deps/.bin"; ln -s deps "$A/node_modules"; jpath "$A/node_modules/.bin"
+# The kit a live schedule names is found when no cabinet on PATH is a kit (a version manager's wrapper).
+fk; rm "$R/inst/bin/cabinet"; run "$W/bin/bootstrap.sh"; ((st == 0)) && [[ "$(cmd_of "$(sf j)" | j -r '$[4]')" == "$IK" ]] || fail "the kit the schedule names was not kept: exit $st: $out"
+# The doctor: a kit that is there and too old to check; a teammate's update, which is not an edit.
+fk; sedi 's/"kit-check"/"kit-checked"/' "$IK/scripts/lib.js"; [[ "$(doc "$W" fix schedules.job)" == *"$IK, is too old to do it"*"cabinet bootstrap)"* ]] || fail "the doctor on a kit too old to check: $(doc "$W" fix schedules.job)"
+fk; c="$(cat "$(rec "$W")")"; install "$NK"; run cabinet -C "$W" update; printf '%s\n' "$c" > "$(rec "$W")"
+v="$(doc "$W" fix kit.unedited)"; [[ "$v" == "kit files are not the ones recorded on this machine"*"run cabinet update here too"*": bin/lib.sh" ]] || fail "the doctor after a teammate's update: $v"
+# An npm whose global folder is in the workspace: the message says to choose another, or the next install lands there too.
+fk; gone; rm "$(rec "$W")"; npmg "$W/npm" "$OK_"; run "$W/npm/bin/cabinet" -C "$W" update
+tail -1 <<<"$out" | grep -qF "The copy you ran is inside this workspace or its project (if that is npm's global folder, choose one outside it first: npm config set prefix <folder>). Run: npm i -g @tarekraafat/cabinet@$ov && cabinet update" || fail "an npm global folder in the workspace: exit $st: $out"
 # Cron takes 998 characters: a longer command is refused with its length, and the schedule there, here of the old
 # form, stays; the doctor says so too.
 fk; h="$R/ch"; f="$h/.config/cabinet/cron/ai.cabinet.ws.j.cron"; cp -pR "$R/home-kept" "$h"; mkdir -p "$(dirname "$f")"

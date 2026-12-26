@@ -537,11 +537,7 @@ find_kit() {
     printf '%s' "$KIT_SKIPPED"
     echo "  no installed cabinet to check the kit files with, so scheduled runs are refused until you run this and then cabinet bootstrap: npm i -g @tarekraafat/cabinet"
     failures=1
-  elif [[ "$KIT_FOUND" != */node_modules/* ]]; then
-    local h="$KIT_FOUND"
-    while [[ -n "$h" && ! -e "$h/.git" ]]; do h="${h%/*}"; done
-    [[ ! -e "$h/.git" ]] || echo "  scheduled runs are checked by the kit in $KIT_FOUND, a git checkout, so a commit there changes the check: npm i -g @tarekraafat/cabinet installs one that no commit changes"
-  fi
+  else checkout_note "$KIT_FOUND" "  scheduled runs are checked by" "the check"; fi
   [[ -s "$(node "$LIBJS" kit-record "$LOGROOT" "$WS")" ]] || echo "  this machine has no record of the kit files, so scheduled runs are refused until you run cabinet update"
 }
 # Install, replace or keep one schedule, so an edited WHEN or backup time takes effect.

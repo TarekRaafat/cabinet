@@ -83,10 +83,10 @@ run mv "$OLD" "$NEW"
 # and a move that stops for any reason says where the folder is and that its schedules are stopped.
 if ! ((DRY)); then
   LIBJS="$NEW/bin/lib.js"
+  trap 'if (($?)); then echo "stop: the folder has already moved to $NEW, and its schedules are stopped: run $NEW/bin/bootstrap.sh once the problem above is fixed" >&2; fi' EXIT
   # This machine's record of the kit files is named by the workspace's path: carried as it is, never made again
   # from the workspace's own files.
   [[ ! -f "$rec" ]] || mv -f "$rec" "$(node "$LIBJS" kit-record "$LOGROOT" "$NEW")"
-  trap 'if (($?)); then echo "stop: the folder has already moved to $NEW, and its schedules are stopped: run $NEW/bin/bootstrap.sh once the problem above is fixed" >&2; fi' EXIT
 fi
 
 echo "== Sessions"

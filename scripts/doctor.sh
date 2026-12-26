@@ -126,7 +126,11 @@ fi
 edited="$(node "$LIBJS" kit-check "$list" "$WS" 2>/dev/null)" || st=$?
 ((st < 2)) || edited="(could not read them)"
 [[ -f "$LIBJS" ]] || edited="bin/lib.js (missing)"   # the hashing lives in lib.js, so its own absence is named here
-[[ -z "$edited" ]] || bad kit.unedited "kit files edited here (an update will refuse them; move the change to a project file or into the kit): $edited"
+# Files that fit the workspace's own list and not the record: a teammate's update, which this machine's update takes
+# without a question; or a commit that changed both, so it says to look first.
+if [[ -n "$edited" && "$list" != "$K/manifest" ]] && node "$LIBJS" kit-check "$K/manifest" "$WS" >/dev/null 2>&1; then
+  bad kit.unedited "kit files are not the ones recorded on this machine, so scheduled runs are refused (after a teammate's cabinet update, run cabinet update here too; if there was none, look at the change first): $edited"
+elif [[ -n "$edited" ]]; then bad kit.unedited "kit files edited here (an update will refuse them; move the change to a project file or into the kit): $edited"; fi
 [[ -z "$norec" ]] || bad kit.unedited "no record of the kit files on this machine, so scheduled runs are refused (run cabinet update)"
 [[ -n "$edited$norec" ]] || ok kit.unedited "kit files unedited"
 [[ -L "$WS/CLAUDE.md" ]] && ok kit.claude-link "CLAUDE.md links to AGENTS.md" || bad kit.claude-link "workspace CLAUDE.md link missing (run bin/bootstrap.sh)"
@@ -760,15 +764,16 @@ else
   sched_old() {
     local k l long; l="$(sched_label "$1")"
     if k="$(sched_kit "$1")"; then
-      [[ ! -f "$k/scripts/lib.js" ]] || return 1
-      echo "$l is refused on every run: ${k:+the cabinet it names, $k, is gone, so }there is no installed cabinet to check the kit files (npm i -g @tarekraafat/cabinet, then cabinet bootstrap)"; return 0
+      ! grep -qF '"kit-check"' "$k/scripts/lib.js" 2>/dev/null || return 1   # as kit_why (lib.sh)
+      [[ ! -f "$k/scripts/lib.js" ]] && long=gone || long="too old to do it"
+      echo "$l is refused on every run: ${k:+the cabinet it names, $k, is $long, so }there is no installed cabinet to check the kit files (npm i -g @tarekraafat/cabinet, then cabinet bootstrap)"; return 0
     fi
     local -a a; a=()
     while IFS= read -r -d '' k; do a+=("$k"); done < <(sched_get "$1" command | json -r '$.join("\0") + "\0"' 2>/dev/null)
     installed_kit || true; JOB_PATH="$(job_path)"
     if ((${#a[@]} >= 3)) && long="$(cron_long "$(job_sched "${l#"$LABEL."}" "$(sched_get "$1" when)" "${a[0]}" "${a[1]}" "${a[2]}")")"; then
       echo "$l starts the workspace's own script, so its kit files are not checked first, and cabinet bootstrap cannot replace it: the new command is $long characters and cron takes $CRON_MAX (shorten the workspace's folder path)"
-    else echo "$l starts the workspace's own script, so its kit files are not checked first (run bin/bootstrap.sh)"; fi
+    else echo "$l starts the workspace's own script, so its kit files are not checked first (run cabinet bootstrap)"; fi
   }
   for jf in "$WS"/jobs/*.job; do
     [[ -f "$jf" && "$CABINET_SCHEDULES" != off ]] || continue
@@ -872,7 +877,7 @@ fi
 problems="$(grep -c $'^fix\t' "$REC" || true)"
 # The fixes the doctor can run itself, named in its own messages.
 actions=""
-grep -q $'^fix\t.*run bin/bootstrap.sh' "$REC" && actions+=" bootstrap"
+grep -qE $'^fix\t.*(run bin/bootstrap\\.sh|not checked first \\(run cabinet bootstrap\\))' "$REC" && actions+=" bootstrap"
 grep -q $'^fix\t.*run bin/role.sh build' "$REC" && actions+=" roles"
 grep -q $'^fix\t.*run bin/repo.sh snapshot' "$REC" && actions+=" snapshot"
 grep -qE $'^fix\t[^\t]*\tdeps\.' "$REC" && actions+=" deps"

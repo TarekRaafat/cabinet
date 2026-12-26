@@ -61,25 +61,45 @@ within() { local a b; a="$(abspath "$1")" b="$(abspath "$2")"; [[ "$a" == "$b" |
 # its word alone could point Cabinet at any folder that holds the workspace. lib.sh and bin/cabinet read an
 # inside that fails this as new.
 inside_ok() { [[ "${1##*/}" == [Cc][Aa][Bb][Ii][Nn][Ee][Tt] && -e "${1%/*}/.git" ]]; }
-# project_copy <kit folder, resolved>: true when the kit is one a project pins, which a commit to that project
-# can change: a folder that holds one of the node_modules in its path (each is looked at: pnpm keeps the copy
-# two deep) has a package.json, and a .git (a folder or a file) is there or above it. It looks for the .git and
-# never asks git, which refuses to answer in a folder another user owns. A global node_modules has no
-# package.json beside it (npm, nvm, Homebrew). Prints the project's folder.
+# under <path> <folder>: as within, by the folders on the disk, so another letter case of a name is the same folder
+# where the disk says so (macOS). For what is refused when it is inside; within stays for what is let in.
+under() { local p; p="$(abspath "$1")"; while [[ -n "$p" ]]; do [[ ! "$p" -ef "$2" ]] || return 0; p="${p%/*}"; done; return 1; }
+# path_ok <folder>: may it be on a schedule's PATH? Absolute, and in no node_modules, neither as written nor as
+# resolved: a committed node_modules can be a link, and a clean name can be a link into one.
+path_ok() { local r; r="$(abspath "$1")"; [[ "$1" == /* && "$1/" != */node_modules/* && "$r/" != */node_modules/* ]]; }
+# project_copy <kit folder>: true when a commit can change the kit: a folder above it holds a .git (a folder or a
+# file), however a project pins it. Prints that folder. One exception, since nvm's and Homebrew's folders are git
+# clones: a kit npm installed globally, at <prefix>/lib/node_modules/..., whose <prefix>/bin/cabinet is its own,
+# when each .git is at the prefix or above it and git tracks nothing of it there (npm_untracked). The layout alone
+# proves nothing, since a repo can commit it.
 project_copy() {
-  local p="$1" h
-  while [[ "$p" == */node_modules/* ]]; do
-    p="${p%/node_modules/*}"
-    [[ -f "$p/package.json" ]] || continue
-    h="$p"
-    while :; do
-      [[ ! -e "$h/.git" ]] || { printf '%s' "$p"; return 0; }
-      [[ -n "$h" ]] || break
-      h="${h%/*}"
-    done
+  local k h g=""
+  k="$(cd "$1" 2>/dev/null && /bin/pwd -P)" || k="$1"   # /bin/pwd: the names as the disk has them
+  h="${k%/*}"
+  if [[ "$k" == */lib/node_modules/* ]]; then
+    g="${k%/lib/node_modules/*}"
+    [[ "$g/bin/cabinet" -ef "$k/bin/cabinet" && ! -L "$g/bin" && ! -e "$g/bin/.git" ]] || g=""
+  fi
+  while :; do
+    if [[ -e "$h/.git" ]]; then
+      [[ -n "$g" && "$g/" == "$h/"* ]] && npm_untracked "$h" "${g#"$h"}" || { printf '%s' "${h:-/}"; return 0; }
+    fi
+    [[ -n "$h" ]] || return 1
+    h="${h%/*}"
   done
-  return 1
 }
+# npm_untracked <folder with the .git> </path from it to the npm prefix, or nothing>: git tracks nothing in the
+# prefix's lib/ (a package.json there could install the kit from anywhere), nor its bin/cabinet. When git fails, no.
+# Nothing the repo or the environment sets may turn the answer: --git-dir and --work-tree are given, git's own
+# variables are unset, no file system monitor is started, and names match in any letter case.
+npm_untracked() {
+  local r="${2#/}" out; r="${r:+$r/}"
+  out="$(unset GIT_LITERAL_PATHSPECS $(git rev-parse --local-env-vars) && git -c safe.directory='*' -c core.fsmonitor=false \
+    --git-dir="$1/.git" --work-tree="$1/" ls-files -- ":(top,literal,icase)${r}lib" ":(top,literal,icase)${r}bin/cabinet" 2>/dev/null)" && [[ -z "$out" ]]
+}
+# checkout_note <kit folder> <what it does> <what a commit changes>: the line for a kit that is a git checkout itself:
+# it is used, and the owner is told.
+checkout_note() { [[ ! -e "$1/.git" ]] || echo "$2 the kit in $1, a git checkout, so a commit there changes $3: npm i -g @tarekraafat/cabinet installs one that no commit changes"; }
 # term_text: text from a workspace or project file on stdin, made safe to print: when stdout was a
 # terminal as this file was sourced (with color or without), each C0 control but tab and newline, DEL, and each C1 control (U+0080 to U+009F, as UTF-8;
 # never a raw byte, so UTF-8 text is unchanged) becomes '?', so it cannot move the cursor, clear the

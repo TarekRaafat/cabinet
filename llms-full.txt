@@ -416,7 +416,7 @@ You need macOS or Linux, and:
 
 ```sh
 npm i -g @tarekraafat/cabinet     # the short `cabinet` command everywhere
-npx @tarekraafat/cabinet new      # or no install: run it through npx when you need it
+npx @tarekraafat/cabinet new      # or no install: run it through npx when you need it (no scheduled runs then)
 ```
 
 To run the newest code from GitHub instead of the released package, clone the repository somewhere you keep (the clone is what runs) and link the command into a folder on your PATH:
@@ -429,7 +429,7 @@ command -v cabinet   # nothing printed? add  export PATH="$HOME/.local/bin:$PATH
 
 Update it with `git -C ~/cabinet-kit pull`. Create workspaces elsewhere, never inside the clone. Moving from a clone to the npm package: remove the link first (`rm ~/.local/bin/cabinet`), or the clone keeps running instead (`command -v cabinet` shows which one runs), then install from npm and run `npm install` in each workspace.
 
-With a Node.js version manager (nvm, fnm, asdf, volta), a global install belongs to one Node version: after switching versions, `cabinet` is not found until you run `npm i -g @tarekraafat/cabinet` again under the new one. Workspaces and their schedules are not affected: they run their own copy.
+With a Node.js version manager (nvm, fnm, asdf, volta), a global install belongs to one Node version: after switching versions, `cabinet` is not found until you run `npm i -g @tarekraafat/cabinet` again under the new one. Schedules go on with the `cabinet` they were made with while it is there; when you remove that Node version, install `cabinet` under the new one and run `cabinet bootstrap` in each workspace.
 
 Tab completion: add `eval "$(cabinet completion zsh)"` to `~/.zshrc` (or `bash` to `~/.bashrc`).
 
@@ -509,11 +509,19 @@ Each workspace pins its kit version, so projects update independently.
 ```sh
 cabinet status        # this workspace's version, and any kit file edited here
 cabinet outdated      # is a newer version published?
-npm update            # take a newer version
-cabinet update        # apply it: replace kit files, rebuild roles, print the changelog since your version
 ```
 
-`cabinet update` also says when a newer version is out, with the command that takes it; it installs nothing itself. An update never overwrites a kit file you edited in the workspace: `cabinet update` first lists each one and refuses, changing nothing; `--force` replaces them after asking at a terminal. In a workspace with its own git it commits itself (`cabinet: update to <version>`); when it cannot (a shared `cabinet/`, or uncommitted edits of yours in the files it rewrites), it ends with the commit to run. Without a global install, use `npx cabinet` in place of `cabinet`.
+To take a newer version, in this order, in the workspace:
+
+```sh
+npm i -g @tarekraafat/cabinet@latest      # first the installed one: scheduled runs are checked by it
+npm install @tarekraafat/cabinet@latest   # then the workspace's pin
+npx cabinet update                        # apply it: replace kit files, rebuild roles, print the changelog since your version
+```
+
+The order matters: only an installed `cabinet` of the same version can record the new kit files, and until it has, scheduled runs are refused. In a workspace with no pin, skip the second line and end with `cabinet update`.
+
+`cabinet update` also says when a newer version is out, with the command that takes it; it installs nothing itself. An update never overwrites a kit file you edited in the workspace: `cabinet update` first lists each one and refuses, changing nothing; `--force` replaces them after asking at a terminal. In a workspace with its own git it commits itself (`cabinet: update to <version>`); when it cannot (a shared `cabinet/`, or uncommitted edits of yours in the files it rewrites), it ends with the commit to run. Without a global install, `npx cabinet` in place of `cabinet` runs every command, but the workspace gets no scheduled runs (no daily brief, no scheduled backup): they need the installed one ([why](docs/guardrails.md#what-a-shared-workspaces-files-can-do)).
 
 ## Remove Cabinet
 
@@ -842,7 +850,7 @@ A shared workspace (`cabinet init --inside --shared`) is committed with the proj
 
 3. Backups follow the workspace's `CABINET_BACKUP_DIR`, which is shared. Each teammate sets their own folder for their machine, or none: `cabinet config --this-machine --backup-dir ~/Backups/cabinet --apply` (or `--backup-dir off`). That also lives in `cabinet.local.env`.
 
-Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one; on the new one `npm i -g @tarekraafat/cabinet` (scheduled runs never use the pinned copy), `cabinet update` and `cabinet bootstrap --schedules`. When someone updates the kit, run `cabinet update` on that machine after pulling: until then its scheduled runs are refused.
+Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one; on the new one `npm i -g @tarekraafat/cabinet` (scheduled runs never use the pinned copy), `cabinet update` and `cabinet bootstrap --schedules`. When someone updates the kit, run `cabinet update` on that machine after pulling: until then its scheduled runs are refused. Install the same version there first (`npm i -g @tarekraafat/cabinet@latest`).
 
 ## Run several projects
 
@@ -853,10 +861,13 @@ One workspace per project: `cabinet new` (or `cabinet init`) for each. Each has 
 ## Update the kit
 
 ```sh
-cabinet outdated      # is a newer version published?
-npm update            # take it
-npx cabinet update    # apply it, and read the changelog since your version
+cabinet outdated                          # is a newer version published?
+npm i -g @tarekraafat/cabinet@latest      # first the installed one: scheduled runs are checked by it
+npm install @tarekraafat/cabinet@latest   # then the workspace's pin
+npx cabinet update                        # apply it, and read the changelog since your version
 ```
+
+Keep the order: only an installed `cabinet` of the same version can record the new kit files, and until it has, [scheduled runs are refused](troubleshooting.md#scheduled-runs-that-are-refused).
 
 In a workspace without a pin (no `@tarekraafat/cabinet` in its `package.json`), take it with `npm i -g @tarekraafat/cabinet@latest` and apply it with `cabinet update`. In a pinned workspace, `cabinet update` and `config` run only as `npx cabinet ...`: the `cabinet` command never runs a workspace's own copy.
 
@@ -1024,7 +1035,7 @@ One morning read for every workspace on this machine: from each one's latest `BR
 | `--file <file>` | With `--schedule`: where it is written. Default `digest.md` in the log folder (`~/Library/Logs/cabinet/` on macOS, `~/.local/state/cabinet/` on Linux), which a scheduled job can always write. macOS may block a scheduled job from writing to Documents, Desktop, Downloads or iCloud Drive until you allow it (System Settings > Privacy & Security > Files and Folders); Cabinet says so when you choose one. |
 | `--json` | The digest as JSON (below). |
 
-The schedule is one job for the whole machine, `ai.cabinet-digest` ([launchd, systemd or cron](concepts.md#macos-and-linux)), apart from every workspace's `ai.cabinet.<slug>.*` jobs; it runs this `cabinet` (so install it globally, not only through npx, whose cache can be cleared; run from a copy pinned in a project, which a commit can change, `--schedule` is refused, except `--schedule off`) and logs to `digest.log` in the log folder. On macOS the first notification may need you to allow notifications for Script Editor, which macOS uses to show them. Exit 0, or 1 for a bad time, no scheduler, or a schedule the scheduler would not load.
+The schedule is one job for the whole machine, `ai.cabinet-digest` ([launchd, systemd or cron](concepts.md#macos-and-linux)), apart from every workspace's `ai.cabinet.<slug>.*` jobs; it runs this `cabinet` (so install it globally, not only through npx, whose cache can be cleared; run from a copy inside a git repo, such as one pinned in a project, which a commit can change, `--schedule` is refused, except `--schedule off`; from a git checkout of the kit itself it says that a commit there changes what runs) and logs to `digest.log` in the log folder. On macOS the first notification may need you to allow notifications for Script Editor, which macOS uses to show them. Exit 0, or 1 for a bad time, no scheduler, no `node` outside a `node_modules` folder, or a schedule the scheduler would not load.
 
 ## cabinet list
 
@@ -1262,7 +1273,7 @@ Exit 0; 1 with no passphrase, no archive, (for `verify`) a problem found, or (fo
 cabinet bootstrap [--dry-run] [--no-schedules | --schedules]
 ```
 
-Sets up this machine for the workspace: clones missing repos, restores local-only files, links `CLAUDE.md`, gives each repo whose owner is `TBD` a builder ([concepts](concepts.md#the-team)), builds the roles, installs the guardrails ([guardrails](guardrails.md)) and the workspace's secrets check before each commit, and adds, updates or removes the schedules to match `jobs/` and the backup setting. A job file that is not [literal values](#how-cabinetenv-and-job-files-are-read) gets no schedule and keeps one it has, and a file in `jobs/` whose name is not a job name gets none. Before the schedules, it lists every [command in the workspace's files](#commands-in-the-files) not yet approved on this machine; at a terminal it shows each one's full text and asks `Approve it on this machine? [y/N]`, and without one it prints each as `not approved` and approves nothing. `--dry-run` only prints. `--no-schedules` stops and from then on skips the jobs' schedules on this machine, for a workspace whose jobs another machine runs (a teammate's, in a shared workspace); `--schedules` undoes it. Both are saved in `cabinet.local.env`. The backup schedule is not affected. Each schedule has the installed `cabinet` [check the kit files](guardrails.md#what-a-shared-workspaces-files-can-do) before the job runs, so bootstrap looks for one: the copy you ran, then each `cabinet` on `PATH`, never a copy pinned in a project or in npx's cache. With none it names what it passed over, writes the schedules, which refuse every run, and ends with exit 1. Safe to rerun. Exit 0, or 1 when any step did not complete (each one says why).
+Sets up this machine for the workspace: clones missing repos, restores local-only files, links `CLAUDE.md`, gives each repo whose owner is `TBD` a builder ([concepts](concepts.md#the-team)), builds the roles, installs the guardrails ([guardrails](guardrails.md)) and the workspace's secrets check before each commit, and adds, updates or removes the schedules to match `jobs/` and the backup setting. A job file that is not [literal values](#how-cabinetenv-and-job-files-are-read) gets no schedule and keeps one it has, and a file in `jobs/` whose name is not a job name gets none. Before the schedules, it lists every [command in the workspace's files](#commands-in-the-files) not yet approved on this machine; at a terminal it shows each one's full text and asks `Approve it on this machine? [y/N]`, and without one it prints each as `not approved` and approves nothing. `--dry-run` only prints. `--no-schedules` stops and from then on skips the jobs' schedules on this machine, for a workspace whose jobs another machine runs (a teammate's, in a shared workspace); `--schedules` undoes it. Both are saved in `cabinet.local.env`. The backup schedule is not affected. Each schedule has the installed `cabinet` [check the kit files](guardrails.md#what-a-shared-workspaces-files-can-do) before the job runs, so bootstrap looks for one: the copy you ran, then each `cabinet` on `PATH`, then the one the workspace's schedules already name, never [a copy a commit can change](guardrails.md#what-a-shared-workspaces-files-can-do) or one in npx's cache. With none it names what it passed over, writes the schedules, which refuse every run, and ends with exit 1. Safe to rerun. Exit 0, or 1 when any step did not complete (each one says why).
 
 ## cabinet config
 
@@ -1377,7 +1388,7 @@ Then it checks every kit file before it writes any (the files `core/kit-files` l
 
 A workspace on a newer version than the kit you ran is left as it is, exit 1, naming both versions and what to install, so an older Cabinet never undoes a teammate's update. `--force` goes back to the older version after asking once at a terminal (`Type yes to go back to <version>`), with any edited files listed in the same question.
 
-`cabinet update` also writes this machine's record of the kit files, which [scheduled runs check them against](guardrails.md#what-a-shared-workspaces-files-can-do), even when the workspace is already on the installed version. A copy pinned in a project never writes it: an installed `cabinet` of the same version does, and with none, `update` ends with the command to run (`npm i -g @tarekraafat/cabinet@<version> && cabinet update`). It does not run `cabinet bootstrap`.
+`cabinet update` also writes this machine's record of the kit files, which [scheduled runs check them against](guardrails.md#what-a-shared-workspaces-files-can-do), even when the workspace is already on the installed version. A copy in a project never writes it: an installed `cabinet` of the same version does, and with none, `update` ends with the command to run (`npm i -g @tarekraafat/cabinet@<version> && cabinet update`). It does not run `cabinet bootstrap`.
 
 ## cabinet status
 
@@ -2064,11 +2075,21 @@ Three settings are commands by design: `CABINET_RUNNER_CMD`, and a job's `COMMAN
 
 **Scheduled runs check the kit files first.** A workspace's `CABINET.md`, `bin/` and `.cabinet/` are the kit's, and a shared workspace commits them with the rest, so a pulled commit can change them. What a schedule starts is not one of those files: it is the installed `cabinet`, outside the workspace. It compares them with this machine's record of them, and starts the job, the brief, the pipeline or the daily backup only when they are the same. One edited, missing or added file, or one replaced by a link, stops every scheduled run, the daily backup too: the run writes `<job>: not run: kit files differ from the kit's: <paths>` to its log and starts nothing ([what each line means](troubleshooting.md#scheduled-runs-that-are-refused)). The record is in the log folder's `kit_files/`, outside the workspace and git, and only `cabinet new`, `init` and `update` write it, from the kit's own files. The rules:
 
-- **Scheduled runs need an installed `cabinet`:** `npm i -g @tarekraafat/cabinet`. A commit can change a copy pinned in a project's `node_modules`, and npm clears npx's cache, so neither is ever used: a machine with only one of those gets no scheduled runs until `cabinet` is installed there. `cabinet digest --schedule` refuses to run from a pinned copy too. With bun or pnpm, a global `cabinet` in a home folder that is kept in git (with a `package.json` beside it) counts as a project's copy; install it with npm. When the projects folder is your home folder itself, a `cabinet` or a `node` installed inside it is not used either: install them outside it.
+- **Scheduled runs need an installed `cabinet`:** `npm i -g @tarekraafat/cabinet`. One that a commit can change is never used, not for the check, the record or `cabinet digest --schedule`: any `cabinet` with a `.git` in a folder above its own, such as a copy pinned in a project, one committed under `vendor/`, or a session's worktree. The one exception is npm's global folder, which nvm and Homebrew keep inside a git clone: it is used when git tracks none of its `lib/` and not its `bin/cabinet`. npm clears npx's cache, so a copy there is not used for a workspace's schedules either. A machine with only one of those gets no scheduled runs until `cabinet` is installed there. With bun or pnpm, a global `cabinet` in a home folder that is kept in git is refused; install it with npm. When the projects folder is your home folder itself, a `cabinet` or a `node` installed inside it is not used either: install them outside it.
+- **The `PATH` of a schedule,** the digest's too, holds no `node_modules` folder and no relative one, and a workspace's schedules none of the workspace or its projects folder: the first folder on yours that passes and holds the program is taken.
 - **A teammate's `cabinet update` is a change too:** after you pull it, scheduled runs here are refused until you run `cabinet update` on this machine, with the same version installed. An older `cabinet` never puts its files back over a newer workspace's; it says what to install.
-- **A `cabinet` run from a git checkout** (`npm link`) is used, and bootstrap says so: a commit in that checkout changes the check.
+- **A `cabinet` that is a git checkout itself** (`npm link`, or a clone linked on your `PATH`) is used, and bootstrap and `cabinet digest --schedule` say so: a commit in that checkout changes the check. A checkout inside another git repo, such as a home folder kept in git, is refused.
 
-What this does not cover: a command you run by hand. The workspace's own commands (`cabinet doctor`, `next`, `handoff`, `role`, `brief`), `bin/job.sh run` at a terminal and a commit's secrets check run the workspace's scripts unchecked; the doctor names a kit file that differs (`kit.unedited`), so look at a pulled change to `bin/` or `.cabinet/` before you run anything by hand. Nor does it cover the project's own files: `AGENTS.md`, `roles/`, `jobs/`, `tools/`, `cabinet.env`, `specs/`, `notes/`, and the built `agents/` and `.claude/agents/`. Read a pulled change to `cabinet.env` as carefully as a change to a script: `CABINET_LAYOUT` decides which folder your repos may live in, and [the check on it](layouts.md#a-layout-the-disk-does-not-confirm) has limits.
+What stays open:
+
+- A `cabinet` run from its own git checkout: a commit there changes the check, and you are told each time.
+- Only a `.git` is seen. Another version control tool, a synced folder, or a home folder kept in a bare git repo (yadm) is not.
+- A folder of another project that you put on your `PATH` (its `bin/`, through direnv for example) can still end up on a schedule's `PATH`; for the digest, a workspace's own folder too.
+- Running a copy by hand runs that copy's code, and no check in it can guard against the copy itself. A record written by a copy with no `.git` above it vouches for that copy's own files, whatever they are: run `cabinet update` only from a `cabinet` you installed.
+- git is asked when the schedule or the record is made. npm's global folder, when it sits ignored inside a repo (a home folder kept in git), is used, and a later commit to that repo could still write over it.
+- A digest scheduled before 0.8.7 keeps what it started with: schedule it again.
+
+What this does not cover: a command you run by hand. The workspace's own commands (`cabinet doctor`, `next`, `handoff`, `role`, `brief`), `bin/job.sh run` at a terminal and a commit's secrets check run the workspace's scripts unchecked; the doctor names a kit file that differs (`kit.unedited`), so look at a pulled change to `bin/` or `.cabinet/` before you run anything by hand. Nor does it cover the project's own files: `AGENTS.md`, `roles/`, `jobs/`, `tools/`, `cabinet.env`, `specs/`, `notes/`, and the built `agents/` and `.claude/agents/`. Nor a cloned project's settings for an agent tool: a committed `.claude/settings.json` can add hooks, which are commands, to a scheduled agent run (P7 in [Outside the shell](#outside-the-shell)). Read a pulled change to `cabinet.env` as carefully as a change to a script: `CABINET_LAYOUT` decides which folder your repos may live in, and [the check on it](layouts.md#a-layout-the-disk-does-not-confirm) has limits.
 
 ## Outside the shell
 
@@ -2276,7 +2297,8 @@ Every message `bin/doctor.sh` can print, what it means and how to fix it. `FIX` 
 | Message | ID | Cause | Fix |
 |---|---|---|---|
 | `note cabinet <...> is out; this workspace runs <...>. Run<...>: <...>` | `kit.newer` | A newer Cabinet is on the registry (the release notice, at most one check a day). A note, never a problem. | Run the command it gives when you choose; `cabinet config --update-check off` turns the notice off. |
-| `FIX kit files edited here (an update will refuse them; move the change to a project file or into the kit): <...>` | `kit.unedited` | A file the kit owns (`CABINET.md`, `bin/`, `.cabinet/`) was changed in the workspace, or is `(missing)`, or was added there (`(not the kit's: delete it)`). [Every scheduled run is refused](#scheduled-runs-that-are-refused) meanwhile. | Move your change to a project file (`AGENTS.md`, `roles/`, `jobs/`), then `git checkout -- <file>`; delete an added file. When you did not make the change, ask who did: `git log -p <file>`. After a teammate's `cabinet update`, run `cabinet update` here too. |
+| `FIX kit files edited here (an update will refuse them; move the change to a project file or into the kit): <...>` | `kit.unedited` | A file the kit owns (`CABINET.md`, `bin/`, `.cabinet/`) was changed in the workspace, or is `(missing)`, or was added there (`(not the kit's: delete it)`). [Every scheduled run is refused](#scheduled-runs-that-are-refused) meanwhile. | Move your change to a project file (`AGENTS.md`, `roles/`, `jobs/`), then `git checkout -- <file>`; delete an added file. When you did not make the change, ask who did: `git log -p <file>`. |
+| `FIX kit files are not the ones recorded on this machine, so scheduled runs are refused (after a teammate's cabinet update, run cabinet update here too; if there was none, look at the change first): <...>` | `kit.unedited` | The files fit the workspace's own list (`.cabinet/manifest`) but not this machine's record: a teammate's `cabinet update` came in with a pull, or a commit changed a kit file and that list together. | Look at the change: `git log -p <file>`. When it is an update, install the same version (`npm i -g @tarekraafat/cabinet@latest`), then `cabinet update`. |
 | `FIX no record of the kit files on this machine, so scheduled runs are refused (run cabinet update)` | `kit.unedited` | This machine has a schedule of the workspace, and `cabinet update` has not run here since 0.8.7, or the workspace was cloned, restored or moved by hand. | `cabinet update`, also when the workspace is already on the installed version. |
 | `FIX workspace CLAUDE.md link missing (run bin/bootstrap.sh)` | `kit.claude-link` | The workspace's `CLAUDE.md` link to `AGENTS.md` is gone. | `bin/bootstrap.sh`. |
 | `FIX HANDOFFS.md missing` | `kit.handoffs-file` | The handoff log was deleted. | Restore it from git. |
@@ -2451,9 +2473,9 @@ Every message `bin/doctor.sh` can print, what it means and how to fix it. `FIX` 
 |---|---|---|---|
 | `FIX jobs/<...>.job has a WHEN bootstrap cannot schedule ('<...>'): use a time like 7 AM for every day, or days and a time like fri 4 PM or sun,mon,tue,wed,thu 8 AM` | `schedules.when` | A mistyped time or day. Bootstrap keeps the working schedule meanwhile. The forms are in [commands](commands.md#schedule-times). | Fix `WHEN`, then `bin/bootstrap.sh`. |
 | `FIX <...>.<...> not scheduled (run bin/bootstrap.sh)` | `schedules.job` | A job has a time but no schedule. | `bin/bootstrap.sh`. |
-| `FIX <...> starts the workspace's own script, so its kit files are not checked first (run bin/bootstrap.sh)` | `schedules.job` | The schedule was made before 0.8.7: it runs [without the check of the kit files](guardrails.md#what-a-shared-workspaces-files-can-do). | `cabinet bootstrap`. |
+| `FIX <...> starts the workspace's own script, so its kit files are not checked first (run cabinet bootstrap)` | `schedules.job` | The schedule was made before 0.8.7: it runs [without the check of the kit files](guardrails.md#what-a-shared-workspaces-files-can-do). | `cabinet bootstrap`. |
 | `FIX <...> starts the workspace's own script, so its kit files are not checked first, and cabinet bootstrap cannot replace it: the new command is <...> characters and cron takes 998 (shorten the workspace's folder path)` | `schedules.job` | With cron, a command holds at most 998 characters, and the new one names several folders. The old schedule goes on, unchecked. | Move the workspace to a folder with a shorter path (`cabinet move`), or run `cabinet bootstrap` from a shell with a shorter `PATH`. |
-| `FIX <...> is refused on every run: <...>there is no installed cabinet to check the kit files (npm i -g @tarekraafat/cabinet, then cabinet bootstrap)` | `schedules.job` | The `cabinet` the schedule names was removed or moved (a Node.js version manager puts each version's in its own folder), or there was none when bootstrap ran. | The two commands it names. |
+| `FIX <...> is refused on every run: <...>there is no installed cabinet to check the kit files (npm i -g @tarekraafat/cabinet, then cabinet bootstrap)` | `schedules.job` | The `cabinet` the schedule names was removed or moved (a Node.js version manager puts each version's in its own folder), or is too old to check the kit files, or there was none when bootstrap ran. | The two commands it names. |
 | `note jobs are not scheduled on this machine (CABINET_SCHEDULES=off in cabinet.local.env): another machine runs them; cabinet bootstrap --schedules turns them on` | `schedules.off` | This machine was set up with `cabinet bootstrap --no-schedules`, so the job checks are skipped here. | Nothing, when another machine runs the jobs. To run them here: `cabinet bootstrap --schedules`. |
 | `FIX <...>.<...> runs another workspace: give this one its own slug (cabinet config --slug)` | `schedules.job-owner` | Two workspaces share a slug. | `cabinet config --slug <new>` in one of them. |
 | `FIX <...>.<...> is written but not loaded by <...> (run bin/bootstrap.sh)` | `schedules.job-loaded` | The schedule file exists, but the scheduler (launchd, systemd or cron) has not loaded it. | `bin/bootstrap.sh`. |
@@ -2465,10 +2487,10 @@ Every message `bin/doctor.sh` can print, what it means and how to fix it. `FIX` 
 A scheduled run, the brief and the daily backup included, first checks the workspace's kit files ([why](guardrails.md#what-a-shared-workspaces-files-can-do)). When it refuses, it starts nothing, and the last line of its log (`<job>.log` in the [log folder](concepts.md#macos-and-linux)) says why:
 
 - **`<job>: not run: kit files differ from the kit's: <paths> (cabinet doctor names them; cabinet update puts the kit's back)`:** a kit file was edited, is `(missing)`, or was added (`(not the kit's: delete it)`). Look at the change first: `git log -p <path>`. A teammate's commit that updated the kit is a change too: install the same version (`npm i -g @tarekraafat/cabinet@latest`) and run `cabinet update`. Any other change: `cabinet update --force`, at a terminal, puts the kit's files back after asking.
-- **`<job>: not run: no installed cabinet to check the kit files against (run npm i -g @tarekraafat/cabinet at a terminal, then cabinet bootstrap)`:** the `cabinet` the schedule names is gone, or this machine has only a copy pinned in a project or in npx's cache, which scheduled runs never use. Run the two commands.
+- **`<job>: not run: no installed cabinet to check the kit files against (run npm i -g @tarekraafat/cabinet at a terminal, then cabinet bootstrap)`:** the `cabinet` the schedule names is gone, or this machine has only a copy inside a git repo (one pinned in a project) or in npx's cache, which scheduled runs never use. Run the two commands.
 - **`<job>: not run: no record of the kit files on this machine (run cabinet update at a terminal)`:** a fresh clone, a restored backup, or a workspace folder moved by hand. `cabinet update` writes the record, also when the version is the same.
 
-When `cabinet update` ends with `Scheduled runs of this workspace are refused on this machine until an installed cabinet of this version has recorded its kit files`, you ran a copy pinned in a project, which never writes the record. Run the command it gives.
+When `cabinet update` ends with `Scheduled runs of this workspace are refused on this machine until an installed cabinet of this version has recorded its kit files`, the copy you ran may not write the record, and the message says why: it is in a git repo, whose commits can change it (a copy pinned in a project), or inside the workspace or its projects folder. Run the command it gives. When npm's own global folder (`npm prefix -g`) is inside one of those, the next install would land there too: choose a folder outside first (`npm config set prefix <folder>`, with its `bin` on your `PATH`).
 
 ## Spend
 
@@ -2526,7 +2548,7 @@ When `cabinet update` ends with `Scheduled runs of this workspace are refused on
 - **`cabinet: nothing changed: this workspace pins Cabinet <version>, newer than the copy you ran (<version>)`:** the pin is newer than the copy you ran. Run the command it prints, `npx cabinet update` or `npx cabinet config`, in the folder it names. When the two versions do not compare (such as a pre-release), the message reads `this workspace pins Cabinet <version>, and the copy you ran is <version>, so nothing changed` and prints the same command.
 - **`Kit files edited here, or not the kit's, so nothing was changed:`:** from `cabinet update`, one line per file with `edited` (a kit file changed in the workspace) or `not-kit` (a file at a kit path the kit never placed, or a link there). Nothing was written and the version stays. Move your change to a project file, restore the kit's file (`git checkout -- <file>`), then `cabinet update` again; or run `cabinet update --force` yourself, at a terminal, to replace them with the kit's.
 - **`cabinet: this workspace is on Cabinet <...>, and the copy you ran is <...>, which is older, so nothing was changed`:** from `cabinet update`: someone updated the workspace with a newer Cabinet. Run the two commands it names. To go back to the older version on purpose, `cabinet update --force` at a terminal asks first.
-- **`cabinet: this cabinet is the copy pinned in the project <...>, which a commit can change, so a schedule never runs it`:** from `cabinet digest --schedule`. `npm i -g @tarekraafat/cabinet`, then run it again as `cabinet`, not `npx cabinet`.
+- **`cabinet: this cabinet is in the git repo <...>, which a commit can change, so a schedule never runs it`:** from `cabinet digest --schedule`. `npm i -g @tarekraafat/cabinet`, then run it again as `cabinet`, not `npx cabinet`. `nothing scheduled: the only node on PATH is in a node_modules folder or a relative one` is the same rule for `node`: install Node.js, then schedule again.
 - **`<...>: its command is <...> characters and cron takes 998, so it is not scheduled`:** from bootstrap, with cron only; a schedule already there is kept. Move the workspace to a folder with a shorter path, or run `cabinet bootstrap` from a shell with a shorter `PATH`.
 - **`half updated: run cabinet update again`:** a step after the kit files were copied failed (such as the role or the manual build), so the version stays the old one. Fix what the message names, then run `cabinet update` again: it finishes the update.
 
@@ -2715,10 +2737,10 @@ Each version says what changed and anything a workspace must do by hand after `n
 - `cabinet move`, refusing a repo named by a relative path that leaves the workspace, says to move the repo inside the workspace, no longer to give it its absolute path.
 - Paths are resolved as the system does when a `..` follows a symlink or a folder that is not there. A folder that does not exist yet and is written with a trailing `/` (a backup folder, `cabinet new`, `cabinet init --workspace`) is now that folder; before, it was read as the folder above, so archives landed there.
 - Scheduled runs check the kit files first. A teammate's commit to `bin/` or `.cabinet/` could run on your machine at the next scheduled job; now the installed `cabinet` compares the workspace's kit files (`CABINET.md`, `bin/`, `.cabinet/rules/`, `roles/` and `guardrails/`) with a record kept on your machine, and refuses every scheduled run, the daily backup included, when one was edited, is missing or was added. The run's log and `cabinet doctor` (`kit.unedited`) name the files. **By hand after this update: run `cabinet bootstrap` in each workspace**, which moves its schedules to the new form; until then they run as before, unchecked, and the doctor says so (`schedules.job`).
-- Scheduled runs need an installed `cabinet` (`npm i -g @tarekraafat/cabinet`): a copy pinned in a project, or one in npx's cache, never checks or starts one, so a machine with only that gets no scheduled runs. On a machine where `cabinet update` has not run (a fresh clone, a restored backup, a folder moved by hand) they are refused until it has. A digest scheduled from a pinned copy or with npx: schedule it again from the installed one (`cabinet digest --schedule`), which now refuses a pinned copy.
+- Scheduled runs need an installed `cabinet` (`npm i -g @tarekraafat/cabinet`): a copy that a commit can change (any with a `.git` in a folder above it, such as one pinned in a project), or one in npx's cache, never checks or starts one, so a machine with only that gets no scheduled runs. npm's global folder under nvm or Homebrew, which are git clones, is used as long as git tracks nothing of it. A git checkout of the kit is used and named, but no longer when it is below another git repo, such as a home folder kept in git. On a machine where `cabinet update` has not run (a fresh clone, a restored backup, a folder moved by hand) they are refused until it has. **By hand: a digest scheduled before this release keeps the copy and the `PATH` it was made with, so schedule it again from the installed one** (`cabinet digest --schedule`, with the time, `--file` and `--notify` you use), which now refuses a copy that a commit can change.
 - `cabinet update` with a Cabinet older than the workspace's changes nothing and says what to install; before, it put the old files back over a teammate's update. `--force` goes back a version after asking at a terminal.
 - With cron, a schedule whose command is longer than the 998 characters cron takes is refused with its length, and the schedule already there is kept; before, crontab refused every schedule with it.
-- The `PATH` a schedule gets no longer holds a folder of the workspace, its project or another project's `node_modules/.bin`.
+- The `PATH` a schedule gets, the digest's too, no longer holds a `node_modules` folder or a relative one, and a workspace's schedules no folder of the workspace or its project.
 
 ## 0.8.6 - 24 Nov 2026
 

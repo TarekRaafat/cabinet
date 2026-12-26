@@ -154,7 +154,7 @@ A shared workspace (`cabinet init --inside --shared`) is committed with the proj
 
 3. Backups follow the workspace's `CABINET_BACKUP_DIR`, which is shared. Each teammate sets their own folder for their machine, or none: `cabinet config --this-machine --backup-dir ~/Backups/cabinet --apply` (or `--backup-dir off`). That also lives in `cabinet.local.env`.
 
-Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one; on the new one `npm i -g @tarekraafat/cabinet` (scheduled runs never use the pinned copy), `cabinet update` and `cabinet bootstrap --schedules`. When someone updates the kit, run `cabinet update` on that machine after pulling: until then its scheduled runs are refused.
+Any teammate can still run a job by hand (`cabinet job run <job>`). To make another machine the one that runs the jobs: `cabinet bootstrap --no-schedules` on the old one; on the new one `npm i -g @tarekraafat/cabinet` (scheduled runs never use the pinned copy), `cabinet update` and `cabinet bootstrap --schedules`. When someone updates the kit, run `cabinet update` on that machine after pulling: until then its scheduled runs are refused. Install the same version there first (`npm i -g @tarekraafat/cabinet@latest`).
 
 ## Run several projects
 
@@ -165,10 +165,13 @@ One workspace per project: `cabinet new` (or `cabinet init`) for each. Each has 
 ## Update the kit
 
 ```sh
-cabinet outdated      # is a newer version published?
-npm update            # take it
-npx cabinet update    # apply it, and read the changelog since your version
+cabinet outdated                          # is a newer version published?
+npm i -g @tarekraafat/cabinet@latest      # first the installed one: scheduled runs are checked by it
+npm install @tarekraafat/cabinet@latest   # then the workspace's pin
+npx cabinet update                        # apply it, and read the changelog since your version
 ```
+
+Keep the order: only an installed `cabinet` of the same version can record the new kit files, and until it has, [scheduled runs are refused](troubleshooting.md#scheduled-runs-that-are-refused).
 
 In a workspace without a pin (no `@tarekraafat/cabinet` in its `package.json`), take it with `npm i -g @tarekraafat/cabinet@latest` and apply it with `cabinet update`. In a pinned workspace, `cabinet update` and `config` run only as `npx cabinet ...`: the `cabinet` command never runs a workspace's own copy.
 

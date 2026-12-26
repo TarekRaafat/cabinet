@@ -108,7 +108,7 @@ You need macOS or Linux, and:
 
 ```sh
 npm i -g @tarekraafat/cabinet     # the short `cabinet` command everywhere
-npx @tarekraafat/cabinet new      # or no install: run it through npx when you need it
+npx @tarekraafat/cabinet new      # or no install: run it through npx when you need it (no scheduled runs then)
 ```
 
 To run the newest code from GitHub instead of the released package, clone the repository somewhere you keep (the clone is what runs) and link the command into a folder on your PATH:
@@ -121,7 +121,7 @@ command -v cabinet   # nothing printed? add  export PATH="$HOME/.local/bin:$PATH
 
 Update it with `git -C ~/cabinet-kit pull`. Create workspaces elsewhere, never inside the clone. Moving from a clone to the npm package: remove the link first (`rm ~/.local/bin/cabinet`), or the clone keeps running instead (`command -v cabinet` shows which one runs), then install from npm and run `npm install` in each workspace.
 
-With a Node.js version manager (nvm, fnm, asdf, volta), a global install belongs to one Node version: after switching versions, `cabinet` is not found until you run `npm i -g @tarekraafat/cabinet` again under the new one. Workspaces and their schedules are not affected: they run their own copy.
+With a Node.js version manager (nvm, fnm, asdf, volta), a global install belongs to one Node version: after switching versions, `cabinet` is not found until you run `npm i -g @tarekraafat/cabinet` again under the new one. Schedules go on with the `cabinet` they were made with while it is there; when you remove that Node version, install `cabinet` under the new one and run `cabinet bootstrap` in each workspace.
 
 Tab completion: add `eval "$(cabinet completion zsh)"` to `~/.zshrc` (or `bash` to `~/.bashrc`).
 
@@ -201,11 +201,19 @@ Each workspace pins its kit version, so projects update independently.
 ```sh
 cabinet status        # this workspace's version, and any kit file edited here
 cabinet outdated      # is a newer version published?
-npm update            # take a newer version
-cabinet update        # apply it: replace kit files, rebuild roles, print the changelog since your version
 ```
 
-`cabinet update` also says when a newer version is out, with the command that takes it; it installs nothing itself. An update never overwrites a kit file you edited in the workspace: `cabinet update` first lists each one and refuses, changing nothing; `--force` replaces them after asking at a terminal. In a workspace with its own git it commits itself (`cabinet: update to <version>`); when it cannot (a shared `cabinet/`, or uncommitted edits of yours in the files it rewrites), it ends with the commit to run. Without a global install, use `npx cabinet` in place of `cabinet`.
+To take a newer version, in this order, in the workspace:
+
+```sh
+npm i -g @tarekraafat/cabinet@latest      # first the installed one: scheduled runs are checked by it
+npm install @tarekraafat/cabinet@latest   # then the workspace's pin
+npx cabinet update                        # apply it: replace kit files, rebuild roles, print the changelog since your version
+```
+
+The order matters: only an installed `cabinet` of the same version can record the new kit files, and until it has, scheduled runs are refused. In a workspace with no pin, skip the second line and end with `cabinet update`.
+
+`cabinet update` also says when a newer version is out, with the command that takes it; it installs nothing itself. An update never overwrites a kit file you edited in the workspace: `cabinet update` first lists each one and refuses, changing nothing; `--force` replaces them after asking at a terminal. In a workspace with its own git it commits itself (`cabinet: update to <version>`); when it cannot (a shared `cabinet/`, or uncommitted edits of yours in the files it rewrites), it ends with the commit to run. Without a global install, `npx cabinet` in place of `cabinet` runs every command, but the workspace gets no scheduled runs (no daily brief, no scheduled backup): they need the installed one ([why](docs/guardrails.md#what-a-shared-workspaces-files-can-do)).
 
 ## Remove Cabinet
 

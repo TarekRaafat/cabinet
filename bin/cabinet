@@ -282,18 +282,19 @@ state_ok() {
 put_line() { rm -f "$1.cabinet-new" && printf '%s\n' "$2" > "$1.cabinet-new" && mv -f "$1.cabinet-new" "$1"; }
 
 # kit_record <ws>: write this machine's record of the workspace's kit files, just placed, which scheduled runs
-# check them against (lib.js kit-record). A copy a project pins never writes it, since a commit can change that
+# check them against (lib.js kit-record). A copy in a project never writes it, since a commit can change that
 # copy: an installed kit of the same version does, from its own files. With none, KIT_TODO is what to run,
 # unless the record there already fits. Returns 1 when the record could not be written.
 KIT_TODO=""
 kit_record() {
-  local k v="$VERSION"
+  local k why v="$VERSION"
   if k="$(bash -c 'source "$1/bin/lib.sh" && record_kit "$2" "$3"' _ "$1" "$(cd "$KIT" && pwd -P)" "$VERSION")"; then
     node "$k/scripts/lib.js" kit-record "$LOGROOT" "$1" "$k"; return
   fi
   node "$LIBJS" kit-check "$(node "$LIBJS" kit-record "$LOGROOT" "$1")" "$1" >/dev/null 2>&1 && return 0
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=latest
-  KIT_TODO="Scheduled runs of this workspace are refused on this machine until an installed cabinet of this version has recorded its kit files (a copy pinned in a project cannot). Run: npm i -g @tarekraafat/cabinet@$v && cabinet update"
+  why="$(bash -c 'source "$1/bin/lib.sh" && kit_why "$2"' _ "$1" "$(cd "$KIT" && pwd -P)")" || why="not one that may do it"
+  KIT_TODO="Scheduled runs of this workspace are refused on this machine until an installed cabinet of this version has recorded its kit files. The copy you ran is $why. Run: npm i -g @tarekraafat/cabinet@$v && cabinet update"
 }
 
 RUNNERS="claude codex antigravity qwen grok opencode cursor"   # built in; "custom" runs a command
@@ -2079,7 +2080,7 @@ digest_schedule() {
     echo "Stopped the scheduled digest. Its last file stays where it is."; return 0
   fi
   # The schedule starts this copy itself, unattended: never one a commit can change.
-  pinned="$(project_copy "$(cd "$KIT" && pwd -P)")" && die "this cabinet is the copy pinned in the project $pinned, which a commit can change, so a schedule never runs it: npm i -g @tarekraafat/cabinet, then cabinet digest --schedule again"
+  pinned="$(project_copy "$(cd "$KIT" && pwd -P)")" && die "this cabinet is in the git repo $pinned, which a commit can change, so a schedule never runs it: npm i -g @tarekraafat/cabinet, then cabinet digest --schedule again"
   [[ "$SCHEDULER" != none ]] || die "no scheduler on this machine (a running systemd user session, or cron): install cron, or run cabinet digest --write <file> by hand"
   when_norm "$when" >/dev/null \
     || die "the digest time must be a time like \"8 AM\" for every day, or days and a time like \"fri 10 AM\" or \"sun,mon,tue,wed,thu 8 AM\" (day names in full work too)"
@@ -2090,9 +2091,14 @@ digest_schedule() {
     echo "Note: macOS may block a scheduled job from writing to $file until you allow it (System Settings > Privacy & Security > Files and Folders). $LOGROOT_SHOWN/ needs no permission." ;; esac
   local me; me="$(cd "$KIT" && pwd -P)/bin/cabinet"
   [[ "$me" == */_npx/* ]] && echo "Note: this cabinet runs from npx's cache, which npm can clear. For a schedule that lasts: npm i -g @tarekraafat/cabinet, then schedule again."
-  # Scheduled jobs get a bare PATH: keep where git and node are now.
-  local path="/usr/bin:/bin:/usr/sbin:/sbin" t text
-  for t in git node; do t="$(command -v "$t" 2>/dev/null)" && [[ ":$path:" != *":${t%/*}:"* ]] && path="${t%/*}:$path"; done
+  checkout_note "${me%/bin/cabinet}" "Note: the digest is run by" "what runs"
+  # Scheduled jobs get a bare PATH: keep where git and node are now, in a folder no project's npm fills (path_ok).
+  local path="/usr/bin:/bin:/usr/sbin:/sbin" t d text
+  for t in git node; do
+    while IFS= read -r d; do d="${d%/*}"; path_ok "$d" && break; d=""; done < <(type -aP "$t" 2>/dev/null)
+    [[ -n "$d" || "$t" != node ]] || die "nothing scheduled: the only node on PATH is in a node_modules folder or a relative one, which a project can fill: install Node.js, then run cabinet digest --schedule again"
+    [[ -z "$d" || ":$path:" == *":$d:"* ]] || path="$d:$path"
+  done
   mkdir -p "$LOGROOT"
   if ((notify)); then text="$(sched_render "$DIGEST_LABEL" "$when" "$LOGROOT/digest.log" "$path" "$me" digest --write "$file" --notify)"
   else text="$(sched_render "$DIGEST_LABEL" "$when" "$LOGROOT/digest.log" "$path" "$me" digest --write "$file")"; fi
